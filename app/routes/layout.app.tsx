@@ -1,4 +1,23 @@
-import { Outlet } from "react-router";
+import { Outlet, useSearchParams } from "react-router";
+import { useState } from "react";
+// PROTOTYPE (#33): Notification Feed variants
+import { buildPrototypeFeed } from "~/lib/notification-feed-prototype.server";
+import {
+  usePrototypeFeed,
+  usePrototypeVariant,
+  variantNames,
+  VariantATopBar,
+  VariantBSidebarEntry,
+  VariantBDrawer,
+  VariantCSidebarEntry,
+  VariantCBanner,
+  VariantCPage,
+  VariantA2LoadMore,
+  VariantA3Infinite,
+  VariantA4Preview,
+  VariantA4Page,
+} from "~/components/notification-feed.prototype";
+import { PrototypeSwitcher } from "~/components/prototype-switcher";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
@@ -213,6 +232,13 @@ export async function loader({ request }: Route.LoaderArgs) {
     countryTierInfo,
     countries: COUNTRIES,
     isTeamAdmin: currentUserId ? isTeamAdmin(currentUserId) : false,
+    // PROTOTYPE (#33)
+    prototypeFeed: currentUserId
+      ? buildPrototypeFeed(currentUserId, isTeamAdmin(currentUserId))
+      : null,
+    prototypeFeedMany: currentUserId
+      ? buildPrototypeFeed(currentUserId, isTeamAdmin(currentUserId), 100)
+      : null,
   };
 }
 
@@ -227,16 +253,60 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     isTeamAdmin: userIsTeamAdmin,
   } = loaderData;
 
+  // PROTOTYPE (#33): Notification Feed variants, ?variant=A|B|C
+  const [params] = useSearchParams();
+  const variant = usePrototypeVariant(params.get("variant"));
+  const feedPageOpen = params.get("feed") === "open";
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const feed = usePrototypeFeed(
+    loaderData.prototypeFeed ?? {
+      entries: [],
+      meta: { unread_count: 0, unseen_count: 0, total_count: 0 },
+    },
+    currentUser?.id ?? null
+  );
+  const many = usePrototypeFeed(
+    loaderData.prototypeFeedMany ?? {
+      entries: [],
+      meta: { unread_count: 0, unseen_count: 0, total_count: 0 },
+    },
+    currentUser?.id ?? null
+  );
+  const isMany = variant === "A2" || variant === "A3" || variant === "A4";
+  const shownFeed = isMany ? many : feed;
+  const hasFeed = !!loaderData.prototypeFeed;
+
   return (
     <div className="flex h-screen overflow-hidden">
       <Sidebar
         currentUser={currentUser}
         recentCourses={recentCourses}
         isTeamAdmin={userIsTeamAdmin}
+        notificationSlot={
+          !hasFeed ? null : variant === "B" ? (
+            <VariantBSidebarEntry feed={feed} onOpen={() => setDrawerOpen(true)} />
+          ) : variant === "C" ? (
+            <VariantCSidebarEntry feed={feed} />
+          ) : null
+        }
       />
       <main className="flex-1 overflow-y-auto">
-        <Outlet />
+        {hasFeed && variant === "A" && <VariantATopBar feed={feed} />}
+        {hasFeed && variant === "A2" && <VariantA2LoadMore feed={many} />}
+        {hasFeed && variant === "A3" && <VariantA3Infinite feed={many} />}
+        {hasFeed && variant === "A4" && <VariantA4Preview feed={many} />}
+        {hasFeed && variant === "C" && !feedPageOpen && <VariantCBanner feed={feed} />}
+        {hasFeed && variant === "C" && feedPageOpen ? (
+          <VariantCPage feed={feed} />
+        ) : hasFeed && variant === "A4" && feedPageOpen ? (
+          <VariantA4Page feed={many} />
+        ) : (
+          <Outlet />
+        )}
       </main>
+      {hasFeed && variant === "B" && (
+        <VariantBDrawer feed={feed} open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      )}
       <DevUI
         users={users}
         currentUser={currentUser}
@@ -245,6 +315,13 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         countries={countries}
       />
       <Toaster position="bottom-right" richColors closeButton />
+      {hasFeed && (
+        <PrototypeSwitcher
+          variants={["A", "A2", "A3", "A4", "B", "C"]}
+          names={variantNames}
+          state={`unseen ${shownFeed.meta.unseen_count} · unread ${shownFeed.meta.unread_count} · total ${shownFeed.meta.total_count}`}
+        />
+      )}
     </div>
   );
 }
