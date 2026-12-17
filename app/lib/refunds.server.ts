@@ -6,6 +6,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   sql,
 } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
@@ -430,11 +431,12 @@ export async function raiseRefundRequest(
     idempotencyKey: `refund-request-confirmed:${refundRequest.id}`,
   });
 
-  // Worked out now rather than synced: role isn't kept in the vendor.
+  // Worked out now rather than synced: role isn't kept in the vendor. A
+  // Platform Admin who raises their own Refund Request isn't told about it.
   const platformAdmins = db
     .select()
     .from(users)
-    .where(eq(users.role, UserRole.Admin))
+    .where(and(eq(users.role, UserRole.Admin), ne(users.id, buyer.id)))
     .all();
 
   await notify(notifications, {
