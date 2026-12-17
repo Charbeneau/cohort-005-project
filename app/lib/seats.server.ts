@@ -1,7 +1,7 @@
 import { and, count, eq, isNull } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
-import { coupons, courses, enrollments, purchases } from "~/db/schema";
+import { seats, courses, enrollments, purchases } from "~/db/schema";
 import { enrollStudent } from "~/lib/enrollments.server";
 import {
   findNotificationPerson,
@@ -42,13 +42,13 @@ export async function claimSeat(
   notifications: Notifications,
   now: Date
 ): Promise<ClaimSeatResult> {
-  const seat = db.select().from(coupons).where(eq(coupons.code, code)).get();
+  const seat = db.select().from(seats).where(eq(seats.code, code)).get();
   if (!seat) {
-    return { ok: false, error: "Coupon not found" };
+    return { ok: false, error: "Seat not found" };
   }
 
   if (seat.redeemedByUserId !== null) {
-    return { ok: false, error: "Coupon has already been redeemed" };
+    return { ok: false, error: "This Seat has already been claimed" };
   }
 
   const availability = getSeatAvailability(db, seat);
@@ -83,13 +83,13 @@ export async function claimSeat(
     return {
       ok: false,
       error:
-        "This coupon can only be redeemed from the same country as the purchaser",
+        "This Seat can only be claimed from the same country as the purchaser",
     };
   }
 
-  db.update(coupons)
+  db.update(seats)
     .set({ redeemedByUserId: userId, redeemedAt: now.toISOString() })
-    .where(eq(coupons.id, seat.id))
+    .where(eq(seats.id, seat.id))
     .run();
 
   const enrollment = await enrollStudent(
@@ -111,12 +111,12 @@ export async function claimSeat(
 function countSeatsLeft(db: Db, purchaseId: number): number {
   const row = db
     .select({ seatsLeft: count() })
-    .from(coupons)
+    .from(seats)
     .where(
       and(
-        eq(coupons.purchaseId, purchaseId),
-        isNull(coupons.redeemedAt),
-        isNull(coupons.refundedAt)
+        eq(seats.purchaseId, purchaseId),
+        isNull(seats.redeemedAt),
+        isNull(seats.refundedAt)
       )
     )
     .get();
@@ -126,7 +126,7 @@ function countSeatsLeft(db: Db, purchaseId: number): number {
 /** One Seat claimed Notification per claim, to the Team Admin who bought it. */
 async function notifySeatClaimed(
   db: Db,
-  seat: typeof coupons.$inferSelect,
+  seat: typeof seats.$inferSelect,
   teamAdminId: number,
   claimerId: number,
   notifications: Notifications

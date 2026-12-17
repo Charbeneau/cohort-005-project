@@ -43,11 +43,11 @@ export function visibleNotificationCategories(
   // A Team Licence is a Purchase with Seats; its buyer is the Team Admin who
   // is told when a Seat is claimed.
   const isTeamAdmin = !!db
-    .select({ id: schema.coupons.id })
-    .from(schema.coupons)
+    .select({ id: schema.seats.id })
+    .from(schema.seats)
     .innerJoin(
       schema.purchases,
-      eq(schema.coupons.purchaseId, schema.purchases.id)
+      eq(schema.seats.purchaseId, schema.purchases.id)
     )
     .where(eq(schema.purchases.userId, userId))
     .get();

@@ -48,7 +48,7 @@ function buyTeamLicence(seats: number, country: string | null = null) {
     { length: seats },
     (_, i) =>
       db
-        .insert(schema.coupons)
+        .insert(schema.seats)
         .values({
           teamId: team.id,
           courseId: base.course.id,
@@ -84,8 +84,8 @@ describe("claiming a Seat", () => {
     });
     const seat = db
       .select()
-      .from(schema.coupons)
-      .where(eq(schema.coupons.code, codes[0]))
+      .from(schema.seats)
+      .where(eq(schema.seats.code, codes[0]))
       .get();
     expect(seat).toMatchObject({
       redeemedByUserId: base.user.id,
@@ -145,7 +145,7 @@ describe("refusing to claim a Seat", () => {
       await claimSeat(db, "NOPE", base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
-      error: "Coupon not found",
+      error: "Seat not found",
     });
   });
 
@@ -158,7 +158,7 @@ describe("refusing to claim a Seat", () => {
       await claimSeat(db, codes[0], base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
-      error: "Coupon has already been redeemed",
+      error: "This Seat has already been claimed",
     });
   });
 
@@ -183,9 +183,9 @@ describe("refusing to claim a Seat", () => {
 
   it("refuses a refunded Seat", async () => {
     const { codes } = buyTeamLicence(1);
-    db.update(schema.coupons)
+    db.update(schema.seats)
       .set({ refundedAt: NOW.toISOString() })
-      .where(eq(schema.coupons.code, codes[0]))
+      .where(eq(schema.seats.code, codes[0]))
       .run();
 
     expect(
@@ -228,7 +228,7 @@ describe("refusing to claim a Seat", () => {
     ).toEqual({
       ok: false,
       error:
-        "This coupon can only be redeemed from the same country as the purchaser",
+        "This Seat can only be claimed from the same country as the purchaser",
     });
   });
 });
@@ -289,9 +289,9 @@ describe("notifying the Team Admin of a claimed Seat", () => {
       fakeNotifications(),
       NOW
     );
-    db.update(schema.coupons)
+    db.update(schema.seats)
       .set({ refundedAt: NOW.toISOString() })
-      .where(eq(schema.coupons.code, codes[1]))
+      .where(eq(schema.seats.code, codes[1]))
       .run();
     const notifications = fakeNotifications();
 

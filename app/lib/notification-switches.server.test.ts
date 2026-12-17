@@ -31,7 +31,7 @@ function buySeats(userId: number, seats: number) {
     .returning()
     .get();
   for (let i = 0; i < seats; i++) {
-    db.insert(schema.coupons)
+    db.insert(schema.seats)
       .values({
         teamId: team.id,
         courseId: base.course.id,
@@ -126,7 +126,7 @@ describe("which Notification switches a person sees", () => {
       .returning()
       .get();
     buySeats(base.user.id, 1);
-    db.update(schema.coupons)
+    db.update(schema.seats)
       .set({ redeemedByUserId: seatHolder.id, redeemedAt: new Date().toISOString() })
       .run();
 

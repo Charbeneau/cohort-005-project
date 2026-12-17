@@ -27,7 +27,7 @@
 
 ## Hard (1-2 days)
 
-23. In-App Notifications — bell icon with unread count for announcements, quiz results, coupon activity
+23. In-App Notifications — bell icon with unread count for announcements, quiz results, Seat activity
 24. Webhook Integrations — fire HTTP callbacks on enrollment, purchase, and completion events for external tools
 25. Student Profiles — public profiles showing completed courses, badges, and bio
 26. Discussion Forum per Lesson — threaded Q&A on each lesson, instructors can pin answers
