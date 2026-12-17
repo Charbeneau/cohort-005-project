@@ -138,5 +138,22 @@ export function knockNotifications(secretApiKey: string): Notifications {
         categories: toKnockCategories(preferences),
       });
     },
+
+    // Every Discussion trigger carries its own comment's id as a number in
+    // `data.commentId`, so Knock's trigger_data filter finds exactly the
+    // Notifications that comment caused (checked against Knock Development:
+    // the filter works with the secret key and matches on JSON type, so the
+    // id must stay a number). The feed leaves archived messages out.
+    async archiveForComment(commentId) {
+      const messageIds: string[] = [];
+      for await (const message of knock.messages.list({
+        trigger_data: JSON.stringify({ commentId }),
+      })) {
+        if (!message.archived_at) messageIds.push(message.id);
+      }
+      // Knock answers an empty batch with 422.
+      if (messageIds.length === 0) return;
+      await knock.messages.batch.archive({ message_ids: messageIds });
+    },
   };
 }

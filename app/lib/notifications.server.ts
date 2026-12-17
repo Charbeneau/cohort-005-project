@@ -72,12 +72,17 @@ export interface Notifications {
     userId: number,
     preferences: NotificationPreferences
   ): Promise<void>;
+  /**
+   * Archives every Notification a comment caused (those whose data carries
+   * this `commentId`), so they leave the Notification Feed.
+   */
+  archiveForComment(commentId: number): Promise<void>;
 }
 
 /**
- * Records every trigger, sync and preference write, and keeps preferences in
- * memory (`preferences` seeds what people have stored). `failWith` makes
- * every call fail, to test resilience.
+ * Records every trigger, archive, sync and preference write, and keeps
+ * preferences in memory (`preferences` seeds what people have stored).
+ * `failWith` makes every call fail, to test resilience.
  */
 export function fakeNotifications(
   options: {
@@ -86,6 +91,7 @@ export function fakeNotifications(
   } = {}
 ) {
   const triggers: NotificationTrigger[] = [];
+  const archivedCommentIds: number[] = [];
   const syncs: NotificationPerson[] = [];
   const preferenceWrites: PreferenceWrite[] = [];
   const stored = new Map<number, NotificationPreferences>(
@@ -96,11 +102,16 @@ export function fakeNotifications(
   );
   return {
     triggers,
+    archivedCommentIds,
     syncs,
     preferenceWrites,
     async trigger(notification: NotificationTrigger) {
       if (options.failWith) throw options.failWith;
       triggers.push(notification);
+    },
+    async archiveForComment(commentId: number) {
+      if (options.failWith) throw options.failWith;
+      archivedCommentIds.push(commentId);
     },
     async syncUser(person: NotificationPerson) {
       if (options.failWith) throw options.failWith;
@@ -117,6 +128,7 @@ export function fakeNotifications(
     },
   } satisfies Notifications & {
     triggers: NotificationTrigger[];
+    archivedCommentIds: number[];
     syncs: NotificationPerson[];
     preferenceWrites: PreferenceWrite[];
   };
@@ -131,6 +143,11 @@ export function noopNotifications(
       const to = notification.recipients.map((r) => r.id).join(", ");
       log(
         `[notifications] ${notification.kind} → users ${to} (${notification.idempotencyKey}); Knock is not configured, so nothing was sent`
+      );
+    },
+    async archiveForComment(commentId) {
+      log(
+        `[notifications] archive for comment ${commentId}; Knock is not configured, so nothing was archived`
       );
     },
     async syncUser(person) {
@@ -199,6 +216,24 @@ export async function notify(
   } catch (error) {
     console.error(
       `[notifications] ${notification.kind} (${notification.idempotencyKey}) failed`,
+      error
+    );
+  }
+}
+
+/**
+ * Takes a deleted comment's Notifications out of the feed, best effort: a
+ * failure is logged and swallowed so it can never fail the deletion.
+ */
+export async function archiveNotificationsForComment(
+  notifications: Notifications,
+  commentId: number
+): Promise<void> {
+  try {
+    await notifications.archiveForComment(commentId);
+  } catch (error) {
+    console.error(
+      `[notifications] archiving for comment ${commentId} failed`,
       error
     );
   }

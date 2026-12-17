@@ -96,6 +96,134 @@ function presentNewEnrollment(
   };
 }
 
+function presentDiscussionQuestion(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseSlug = text(data, "courseSlug");
+  const lessonId = id(data, "lessonId");
+  const commentId = id(data, "commentId");
+  const lessonTitle = text(data, "lessonTitle");
+  const snippet = text(data, "snippet");
+  if (
+    courseSlug === null ||
+    lessonId === null ||
+    commentId === null ||
+    lessonTitle === null ||
+    snippet === null
+  ) {
+    return null;
+  }
+
+  return {
+    title: `${notification.actor?.name ?? "Someone"} asked a Discussion Question`,
+    snippet,
+    context: lessonTitle,
+    icon: "discussion",
+    avatar: avatarOf(notification),
+    href: `/courses/${courseSlug}/lessons/${lessonId}#comment-${commentId}`,
+    unread: notification.readAt === null,
+  };
+}
+
+function seatsLeftText(seatsLeft: number): string {
+  if (seatsLeft === 0) return "No Seats left";
+  return seatsLeft === 1 ? "1 Seat left" : `${seatsLeft} Seats left`;
+}
+
+function presentSeatClaimed(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseTitle = text(data, "courseTitle");
+  const seatsLeft = id(data, "seatsLeft");
+  if (courseTitle === null || seatsLeft === null) return null;
+
+  return {
+    title: `${notification.actor?.name ?? "Someone"} claimed a Seat`,
+    snippet: seatsLeftText(seatsLeft),
+    context: courseTitle,
+    icon: "team",
+    avatar: avatarOf(notification),
+    href: "/team",
+    unread: notification.readAt === null,
+  };
+}
+
+// ─── Refund Requests ───
+
+function presentRefundRequestConfirmed(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseTitle = text(data, "courseTitle");
+  const amount = text(data, "amount");
+  if (courseTitle === null || amount === null) return null;
+
+  return {
+    title: "Your Refund Request is under review",
+    snippet: `We have your Refund Request for ${amount}.`,
+    context: courseTitle,
+    icon: "refund",
+    // Sent by Cadence itself, and there's nothing to go and look at.
+    avatar: { type: "cadence" },
+    href: null,
+    unread: notification.readAt === null,
+  };
+}
+
+function presentRefundRequestDecided(
+  notification: FeedNotification,
+  decision: "approved" | "declined"
+): NotificationRow | null {
+  const { data } = notification;
+  const courseTitle = text(data, "courseTitle");
+  const purchase = text(data, "purchase");
+  const amount = text(data, "amount");
+  const decisionNote = text(data, "decisionNote");
+  const url = text(data, "url");
+  if (courseTitle === null || purchase === null || amount === null) {
+    return null;
+  }
+
+  const snippet =
+    decision === "approved"
+      ? (decisionNote ?? `${amount} is on its way back to you.`)
+      : [decisionNote, "You can raise a new Refund Request."]
+          .filter((part) => part !== null)
+          .join(" ");
+
+  return {
+    title: `Your Refund Request was ${decision}`,
+    snippet,
+    context: `${courseTitle} · ${purchase}`,
+    icon: "refund",
+    avatar: avatarOf(notification),
+    href: url,
+    unread: notification.readAt === null,
+  };
+}
+
+function presentOpenRefundRequest(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseTitle = text(data, "courseTitle");
+  const amount = text(data, "amount");
+  const reason = text(data, "reason");
+  if (courseTitle === null || amount === null || reason === null) return null;
+
+  return {
+    title: `${notification.actor?.name ?? "Someone"} asked for a ${amount} refund`,
+    snippet: reason,
+    context: courseTitle,
+    icon: "refund",
+    avatar: avatarOf(notification),
+    href: "/admin/refunds",
+    unread: notification.readAt === null,
+  };
+}
+
 export function presentNotification(
   notification: FeedNotification
 ): NotificationRow | null {
@@ -104,14 +232,19 @@ export function presentNotification(
   switch (notification.kind) {
     case "discussion-reply":
       return presentDiscussionReply(notification);
+    case "seat-claimed":
+      return presentSeatClaimed(notification);
+    case "refund-request-confirmed":
+      return presentRefundRequestConfirmed(notification);
+    case "refund-request-approved":
+      return presentRefundRequestDecided(notification, "approved");
+    case "refund-request-declined":
+      return presentRefundRequestDecided(notification, "declined");
+    case "open-refund-request":
+      return presentOpenRefundRequest(notification);
     case "new-enrollment":
       return presentNewEnrollment(notification);
-    case "refund-request-confirmed":
-    case "refund-request-approved":
-    case "refund-request-declined":
-    case "open-refund-request":
-    case "seat-claimed":
     case "discussion-question":
-      return null;
+      return presentDiscussionQuestion(notification);
   }
 }

@@ -3,8 +3,8 @@ import { eq } from "drizzle-orm";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { RefundStatus, UserRole } from "~/db/schema";
+import { fakeNotifications } from "~/lib/notifications.server";
 import { claimSeat } from "./seats.server";
-import { fakeNotifications } from "./notifications.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -13,13 +13,11 @@ const NOW = new Date(2026, 9, 6, 12, 0, 0);
 let db: TestDb;
 let base: ReturnType<typeof seedBaseData>;
 let teamAdmin: typeof schema.users.$inferSelect;
-let notifications: ReturnType<typeof fakeNotifications>;
 
 beforeEach(() => {
   db = createTestDb();
   base = seedBaseData(db);
   teamAdmin = addPerson("Tess");
-  notifications = fakeNotifications();
 });
 
 function addPerson(name: string) {
@@ -72,7 +70,7 @@ describe("claiming a Seat", () => {
       codes[0],
       base.user.id,
       "",
-      notifications,
+      fakeNotifications(),
       NOW
     );
 
@@ -102,7 +100,7 @@ describe("claiming a Seat", () => {
       codes[0],
       base.user.id,
       "",
-      notifications,
+      fakeNotifications(),
       NOW
     );
     if (!first.ok) throw new Error("first claim should succeed");
@@ -116,7 +114,7 @@ describe("claiming a Seat", () => {
       codes[1],
       base.user.id,
       "",
-      notifications,
+      fakeNotifications(),
       NOW
     );
 
@@ -127,7 +125,16 @@ describe("claiming a Seat", () => {
     const { codes } = buyTeamLicence(1, "IN");
 
     expect(
-      (await claimSeat(db, codes[0], base.user.id, "IN", notifications, NOW)).ok
+      (
+        await claimSeat(
+          db,
+          codes[0],
+          base.user.id,
+          "IN",
+          fakeNotifications(),
+          NOW
+        )
+      ).ok
     ).toBe(true);
   });
 });
@@ -135,7 +142,7 @@ describe("claiming a Seat", () => {
 describe("refusing to claim a Seat", () => {
   it("refuses a code that doesn't exist", async () => {
     expect(
-      await claimSeat(db, "NOPE", base.user.id, "", notifications, NOW)
+      await claimSeat(db, "NOPE", base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
       error: "Coupon not found",
@@ -145,10 +152,10 @@ describe("refusing to claim a Seat", () => {
   it("refuses a Seat someone has already claimed", async () => {
     const { codes } = buyTeamLicence(1);
     const other = addPerson("Olly");
-    await claimSeat(db, codes[0], other.id, "", notifications, NOW);
+    await claimSeat(db, codes[0], other.id, "", fakeNotifications(), NOW);
 
     expect(
-      await claimSeat(db, codes[0], base.user.id, "", notifications, NOW)
+      await claimSeat(db, codes[0], base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
       error: "Coupon has already been redeemed",
@@ -166,7 +173,7 @@ describe("refusing to claim a Seat", () => {
       .run();
 
     expect(
-      await claimSeat(db, codes[0], base.user.id, "", notifications, NOW)
+      await claimSeat(db, codes[0], base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
       error:
@@ -182,7 +189,7 @@ describe("refusing to claim a Seat", () => {
       .run();
 
     expect(
-      await claimSeat(db, codes[0], base.user.id, "", notifications, NOW)
+      await claimSeat(db, codes[0], base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
       error:
@@ -192,17 +199,17 @@ describe("refusing to claim a Seat", () => {
 
   it("refuses someone already enrolled on the course, leaving the Seat unclaimed", async () => {
     const { codes } = buyTeamLicence(2);
-    await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
+    await claimSeat(db, codes[0], base.user.id, "", fakeNotifications(), NOW);
 
     expect(
-      await claimSeat(db, codes[1], base.user.id, "", notifications, NOW)
+      await claimSeat(db, codes[1], base.user.id, "", fakeNotifications(), NOW)
     ).toEqual({
       ok: false,
       error: "You are already enrolled in this course",
     });
     const other = addPerson("Olly");
     expect(
-      (await claimSeat(db, codes[1], other.id, "", notifications, NOW)).ok
+      (await claimSeat(db, codes[1], other.id, "", fakeNotifications(), NOW)).ok
     ).toBe(true);
   });
 
@@ -210,7 +217,14 @@ describe("refusing to claim a Seat", () => {
     const { codes } = buyTeamLicence(1, "IN");
 
     expect(
-      await claimSeat(db, codes[0], base.user.id, "US", notifications, NOW)
+      await claimSeat(
+        db,
+        codes[0],
+        base.user.id,
+        "US",
+        fakeNotifications(),
+        NOW
+      )
     ).toEqual({
       ok: false,
       error:
@@ -219,8 +233,98 @@ describe("refusing to claim a Seat", () => {
   });
 });
 
+describe("notifying the Team Admin of a claimed Seat", () => {
+  it("claiming a Seat notifies the Team Admin who owns the Team Licence, with the Seats left", async () => {
+    const { codes } = buyTeamLicence(3);
+    const notifications = fakeNotifications();
+
+    await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
+
+    // The claim is also an Enrollment, which notifies the Instructor.
+    expect(
+      notifications.triggers.filter((t) => t.kind === "seat-claimed")
+    ).toEqual([
+      {
+        kind: "seat-claimed",
+        recipients: [
+          {
+            id: teamAdmin.id,
+            name: "Tess",
+            email: "tess@example.com",
+            avatarUrl: null,
+          },
+        ],
+        actor: {
+          id: base.user.id,
+          name: base.user.name,
+          email: base.user.email,
+          avatarUrl: base.user.avatarUrl,
+        },
+        data: {
+          courseTitle: base.course.title,
+          seatsLeft: 2,
+          url: "/team",
+        },
+        idempotencyKey: expect.stringMatching(/^seat-claimed:\d+$/),
+      },
+    ]);
+  });
+
+  it("a refused claim notifies nobody", async () => {
+    const { codes } = buyTeamLicence(1, "IN");
+    const notifications = fakeNotifications();
+
+    await claimSeat(db, codes[0], base.user.id, "US", notifications, NOW);
+
+    expect(notifications.triggers).toEqual([]);
+  });
+
+  it("counts only the Seats still unclaimed and unrefunded as left", async () => {
+    const { codes } = buyTeamLicence(4);
+    await claimSeat(
+      db,
+      codes[0],
+      addPerson("Olly").id,
+      "",
+      fakeNotifications(),
+      NOW
+    );
+    db.update(schema.coupons)
+      .set({ refundedAt: NOW.toISOString() })
+      .where(eq(schema.coupons.code, codes[1]))
+      .run();
+    const notifications = fakeNotifications();
+
+    await claimSeat(db, codes[2], base.user.id, "", notifications, NOW);
+
+    expect(
+      notifications.triggers.find((t) => t.kind === "seat-claimed")?.data
+        .seatsLeft
+    ).toBe(1);
+  });
+
+  it("still claims the Seat when sending the Notification fails", async () => {
+    const { codes } = buyTeamLicence(1);
+    const notifications = fakeNotifications({
+      failWith: new Error("Knock is down"),
+    });
+
+    const result = await claimSeat(
+      db,
+      codes[0],
+      base.user.id,
+      "",
+      notifications,
+      NOW
+    );
+
+    expect(result.ok).toBe(true);
+  });
+});
+
 describe("claiming a Seat notifies the Instructor", () => {
   it("tells the course's Instructor about the new Enrollment", async () => {
+    const notifications = fakeNotifications();
     const { codes } = buyTeamLicence(1);
 
     await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
@@ -232,13 +336,5 @@ describe("claiming a Seat notifies the Instructor", () => {
       actor: { id: base.user.id },
       data: { courseTitle: "Test Course" },
     });
-  });
-
-  it("tells nobody about a refused claim", async () => {
-    const { codes } = buyTeamLicence(1, "IN");
-
-    await claimSeat(db, codes[0], base.user.id, "US", notifications, NOW);
-
-    expect(notifications.triggers).toEqual([]);
   });
 });

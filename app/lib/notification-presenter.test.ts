@@ -82,6 +82,269 @@ describe("presenting a Discussion Reply Notification", () => {
   });
 });
 
+function seatClaimed(
+  overrides: Partial<FeedNotification> = {}
+): FeedNotification {
+  return {
+    id: "msg_2",
+    kind: "seat-claimed",
+    data: {
+      courseTitle: "Intro to TypeScript",
+      seatsLeft: 3,
+      url: "/team",
+    },
+    actor: { name: "Priya Shah", avatarUrl: "https://avatars.example/p.png" },
+    sentAt: "2026-10-06T12:00:00.000Z",
+    readAt: null,
+    seenAt: null,
+    ...overrides,
+  };
+}
+
+describe("presenting a Seat claimed Notification", () => {
+  it("says who claimed a Seat, on which course, and how many Seats are left", () => {
+    expect(presentNotification(seatClaimed())).toMatchObject({
+      title: "Priya Shah claimed a Seat",
+      snippet: "3 Seats left",
+      context: "Intro to TypeScript",
+    });
+  });
+
+  it("says when one Seat, or none, is left", () => {
+    expect(
+      presentNotification(
+        seatClaimed({ data: { courseTitle: "X", seatsLeft: 1, url: "/team" } })
+      )?.snippet
+    ).toBe("1 Seat left");
+    expect(
+      presentNotification(
+        seatClaimed({ data: { courseTitle: "X", seatsLeft: 0, url: "/team" } })
+      )?.snippet
+    ).toBe("No Seats left");
+  });
+
+  it("carries the Team icon and the claimer's avatar", () => {
+    const row = presentNotification(seatClaimed());
+
+    expect(row?.icon).toBe("team");
+    expect(row?.avatar).toEqual({
+      type: "actor",
+      name: "Priya Shah",
+      avatarUrl: "https://avatars.example/p.png",
+    });
+  });
+
+  it("links to the Team page", () => {
+    expect(presentNotification(seatClaimed())?.href).toBe("/team");
+  });
+
+  it("shows nothing when it's missing the Seats left", () => {
+    expect(
+      presentNotification(seatClaimed({ data: { courseTitle: "X" } }))
+    ).toBeNull();
+  });
+});
+
+function refundNotification(
+  kind: string,
+  data: FeedNotification["data"],
+  actor: FeedNotification["actor"] = { name: "Pat Admin", avatarUrl: null }
+): FeedNotification {
+  return {
+    id: "msg_2",
+    kind,
+    data,
+    actor,
+    sentAt: "2026-10-06T12:00:00.000Z",
+    readAt: null,
+    seenAt: null,
+  };
+}
+
+describe("presenting a Refund Request confirmation", () => {
+  const confirmation = refundNotification(
+    "refund-request-confirmed",
+    {
+      refundRequestId: 5,
+      courseTitle: "Intro to TypeScript",
+      amount: "$149.00",
+      url: null,
+    },
+    null
+  );
+
+  it("says the request for this course and amount is under review", () => {
+    expect(presentNotification(confirmation)).toMatchObject({
+      title: "Your Refund Request is under review",
+      snippet: "We have your Refund Request for $149.00.",
+      context: "Intro to TypeScript",
+    });
+  });
+
+  it("comes from Cadence, carries the Refund icon and goes nowhere", () => {
+    expect(presentNotification(confirmation)).toMatchObject({
+      icon: "refund",
+      avatar: { type: "cadence" },
+      href: null,
+    });
+  });
+});
+
+describe("presenting a decided Refund Request", () => {
+  it("says an approved request was approved, with the note, and links to it", () => {
+    const row = presentNotification(
+      refundNotification("refund-request-approved", {
+        refundRequestId: 5,
+        courseTitle: "Intro to TypeScript",
+        purchase: "Team Licence",
+        amount: "$790.00",
+        decisionNote: "Sorry it wasn't for you.",
+        url: "/team",
+      })
+    );
+
+    expect(row).toMatchObject({
+      title: "Your Refund Request was approved",
+      snippet: "Sorry it wasn't for you.",
+      context: "Intro to TypeScript · Team Licence",
+      icon: "refund",
+      avatar: { type: "actor", name: "Pat Admin" },
+      href: "/team",
+    });
+  });
+
+  it("says the refund is on its way when an approval has no note", () => {
+    const row = presentNotification(
+      refundNotification("refund-request-approved", {
+        refundRequestId: 5,
+        courseTitle: "Intro to TypeScript",
+        purchase: "Individual Purchase",
+        amount: "$149.00",
+        decisionNote: null,
+        url: "/settings",
+      })
+    );
+
+    expect(row?.snippet).toBe("$149.00 is on its way back to you.");
+  });
+
+  it("says a declined request was declined, with the note, and that they can ask again", () => {
+    const row = presentNotification(
+      refundNotification("refund-request-declined", {
+        refundRequestId: 5,
+        courseTitle: "Intro to TypeScript",
+        purchase: "Individual Purchase",
+        amount: "$149.00",
+        decisionNote: "Past half way.",
+        url: "/settings",
+      })
+    );
+
+    expect(row).toMatchObject({
+      title: "Your Refund Request was declined",
+      snippet: "Past half way. You can raise a new Refund Request.",
+      context: "Intro to TypeScript · Individual Purchase",
+      icon: "refund",
+      href: "/settings",
+    });
+  });
+});
+
+describe("presenting an Open Refund Request", () => {
+  it("says who asked, for which course, how much and why, and links to the review page", () => {
+    const row = presentNotification(
+      refundNotification(
+        "open-refund-request",
+        {
+          refundRequestId: 5,
+          courseTitle: "Intro to TypeScript",
+          amount: "$149.00",
+          reason: "It was not what I expected.",
+          url: "/admin/refunds",
+        },
+        { name: "Test User", avatarUrl: "https://avatars.example/t.png" }
+      )
+    );
+
+    expect(row).toMatchObject({
+      title: "Test User asked for a $149.00 refund",
+      snippet: "It was not what I expected.",
+      context: "Intro to TypeScript",
+      icon: "refund",
+      avatar: {
+        type: "actor",
+        name: "Test User",
+        avatarUrl: "https://avatars.example/t.png",
+      },
+      href: "/admin/refunds",
+    });
+  });
+});
+
+describe("presenting a Notification of an unknown kind", () => {
+  it("shows nothing rather than a broken row", () => {
+    expect(
+      presentNotification(discussionReply({ kind: "something-new" }))
+    ).toBeNull();
+  });
+});
+
+function discussionQuestion(
+  overrides: Partial<FeedNotification> = {}
+): FeedNotification {
+  return {
+    id: "msg_2",
+    kind: "discussion-question",
+    data: {
+      commentId: 7,
+      lessonId: 9,
+      lessonTitle: "Getting started",
+      courseSlug: "intro-to-typescript",
+      courseTitle: "Intro to TypeScript",
+      snippet: "How do I start?",
+      url: "/courses/intro-to-typescript/lessons/9#comment-7",
+    },
+    actor: { name: "Ava Chen", avatarUrl: null },
+    sentAt: "2026-10-06T12:00:00.000Z",
+    readAt: null,
+    seenAt: null,
+    ...overrides,
+  };
+}
+
+describe("presenting a Discussion Question Notification", () => {
+  it("says who asked, on which lesson, with the question as the snippet", () => {
+    expect(presentNotification(discussionQuestion())).toMatchObject({
+      title: "Ava Chen asked a Discussion Question",
+      context: "Getting started",
+      snippet: "How do I start?",
+    });
+  });
+
+  it("carries the Discussion icon and the asker's avatar", () => {
+    const row = presentNotification(discussionQuestion());
+
+    expect(row?.icon).toBe("discussion");
+    expect(row?.avatar).toEqual({
+      type: "actor",
+      name: "Ava Chen",
+      avatarUrl: null,
+    });
+  });
+
+  it("links to the Discussion Question on the lesson", () => {
+    expect(presentNotification(discussionQuestion())?.href).toBe(
+      "/courses/intro-to-typescript/lessons/9#comment-7"
+    );
+  });
+
+  it("shows nothing for a Notification missing what its row needs", () => {
+    expect(
+      presentNotification(discussionQuestion({ data: { commentId: 7 } }))
+    ).toBeNull();
+  });
+});
+
 function newEnrollment(
   overrides: Partial<FeedNotification> = {}
 ): FeedNotification {
@@ -134,14 +397,6 @@ describe("presenting a New Enrollment Notification", () => {
   it("shows nothing for a Notification missing what its row needs", () => {
     expect(
       presentNotification(newEnrollment({ data: { enrollmentId: 31 } }))
-    ).toBeNull();
-  });
-});
-
-describe("presenting a Notification of an unknown kind", () => {
-  it("shows nothing rather than a broken row", () => {
-    expect(
-      presentNotification(discussionReply({ kind: "something-new" }))
     ).toBeNull();
   });
 });

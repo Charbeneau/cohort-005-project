@@ -1,4 +1,13 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { alias } from "drizzle-orm/sqlite-core";
 import * as schema from "~/db/schema";
@@ -15,8 +24,14 @@ import {
   videoWatchEvents,
   LessonProgressStatus,
   RefundStatus,
+  UserRole,
 } from "~/db/schema";
 import { formatPrice } from "~/lib/utils";
+import {
+  notify,
+  type NotificationPerson,
+  type Notifications,
+} from "~/lib/notifications.server";
 import {
   REFUND_COMPLETION_LIMIT,
   REFUND_WATCH_LIMIT_SECONDS,
@@ -30,7 +45,9 @@ import {
 // language and docs/adr/0001–0004 for why it works the way it does.
 //
 // Every function takes the database first, so tests can hand in an in-memory
-// one. Uses positional parameters (project convention).
+// one. Uses positional parameters (project convention). Raising and deciding
+// also take the Notifications port (just before `now`) and notify after the
+// change is committed, best effort.
 
 export type Db = BetterSQLite3Database<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -215,8 +232,7 @@ function getRefundFigures(db: Queryable, purchase: Purchase): RefundFigures {
 /** What the buyer is told when they can't raise a Refund Request. */
 const RULE_BREAK_ERRORS: Record<RuleBreak, string> = {
   window_closed: `The ${REFUND_WINDOW_DAYS}-day window has closed.`,
-  watched_too_much:
-    "You have watched too much of this course to get a refund.",
+  watched_too_much: "You have watched too much of this course to get a refund.",
   completed_too_much:
     "You have completed too much of this course to request a refund.",
   seat_claimed: "A Team Licence with a claimed Seat cannot be refunded.",
@@ -259,7 +275,11 @@ function findRuleBreaks(
 
 // ─── Raising a Refund Request ───
 
-export type Failure = { ok: false; status: 400 | 403 | 404 | 409; error: string };
+export type Failure = {
+  ok: false;
+  status: 400 | 403 | 404 | 409;
+  error: string;
+};
 
 type RefundCheck = { ok: true; purchase: Purchase } | Failure;
 
@@ -348,19 +368,29 @@ export function getRefundOffer(
   };
 }
 
+function toPerson(user: typeof users.$inferSelect): NotificationPerson {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    avatarUrl: user.avatarUrl,
+  };
+}
+
 export type Email = { to: string; subject: string; body: string };
 
 export type RaiseResult =
   | { ok: true; refundRequestId: number; kind: PurchaseKind; email: Email }
   | Failure;
 
-export function raiseRefundRequest(
+export async function raiseRefundRequest(
   db: Db,
   purchaseId: number,
   buyerId: number,
   reason: string,
+  notifications: Notifications,
   now: Date
-): RaiseResult {
+): Promise<RaiseResult> {
   const check = checkRefundRequest(db, purchaseId, buyerId, now);
   if (!check.ok) return check;
 
@@ -386,6 +416,40 @@ export function raiseRefundRequest(
     })
     .returning()
     .get();
+
+  await notify(notifications, {
+    kind: "refund-request-confirmed",
+    recipients: [toPerson(buyer)],
+    actor: null,
+    data: {
+      refundRequestId: refundRequest.id,
+      courseTitle: course.title,
+      amount: formatPrice(purchase.amountPaid),
+      url: null,
+    },
+    idempotencyKey: `refund-request-confirmed:${refundRequest.id}`,
+  });
+
+  // Worked out now rather than synced: role isn't kept in the vendor.
+  const platformAdmins = db
+    .select()
+    .from(users)
+    .where(eq(users.role, UserRole.Admin))
+    .all();
+
+  await notify(notifications, {
+    kind: "open-refund-request",
+    recipients: platformAdmins.map(toPerson),
+    actor: toPerson(buyer),
+    data: {
+      refundRequestId: refundRequest.id,
+      courseTitle: course.title,
+      amount: formatPrice(purchase.amountPaid),
+      reason,
+      url: "/admin/refunds",
+    },
+    idempotencyKey: `open-refund-request:${refundRequest.id}`,
+  });
 
   return {
     ok: true,
@@ -500,7 +564,8 @@ export function listRefundRequestsForReview(
       // A Claimed Seat belongs to another student, so the only way out of
       // that request is a decline. See docs/adr/0003.
       canApprove:
-        row.status === RefundStatus.Open && !ruleBreaks.includes("seat_claimed"),
+        row.status === RefundStatus.Open &&
+        !ruleBreaks.includes("seat_claimed"),
     };
   });
 }
@@ -569,6 +634,7 @@ export function listTeamLicences(db: Queryable, buyerId: number, now: Date) {
 // ─── Deciding a Refund Request ───
 
 export type DecisionResult = { ok: true; email: Email } | Failure;
+type Decided = { ok: true; email: Email; purchase: Purchase } | Failure;
 
 function findOpenRefundRequest(
   tx: Queryable,
@@ -611,14 +677,15 @@ function findOpenRefundRequest(
  * - A Team Licence: its Unclaimed Seats can never be claimed. Refused if any
  *   Seat has been claimed (docs/adr/0003).
  */
-export function approveRefundRequest(
+export async function approveRefundRequest(
   db: Db,
   refundRequestId: number,
   platformAdminId: number,
   note: string | null,
+  notifications: Notifications,
   now: Date
-): DecisionResult {
-  return db.transaction((tx): DecisionResult => {
+): Promise<DecisionResult> {
+  const decided = db.transaction((tx): Decided => {
     const found = findOpenRefundRequest(tx, refundRequestId);
     if (!found.ok) return found;
 
@@ -679,9 +746,23 @@ export function approveRefundRequest(
 
     return {
       ok: true,
+      purchase,
       email: buildDecisionEmail(tx, purchase, RefundStatus.Approved, note),
     };
   });
+  if (!decided.ok) return decided;
+
+  await notifyDecision(
+    db,
+    refundRequestId,
+    decided.purchase,
+    RefundStatus.Approved,
+    note,
+    platformAdminId,
+    notifications
+  );
+
+  return { ok: true, email: decided.email };
 }
 
 /**
@@ -689,13 +770,14 @@ export function approveRefundRequest(
  * the buyer may raise a new Refund Request. The note is required: it is how
  * the buyer learns whether another request is worth raising.
  */
-export function declineRefundRequest(
+export async function declineRefundRequest(
   db: Db,
   refundRequestId: number,
   platformAdminId: number,
   note: string,
+  notifications: Notifications,
   now: Date
-): DecisionResult {
+): Promise<DecisionResult> {
   const trimmedNote = note.trim();
 
   if (trimmedNote.length === 0) {
@@ -706,7 +788,7 @@ export function declineRefundRequest(
     };
   }
 
-  return db.transaction((tx): DecisionResult => {
+  const decided = db.transaction((tx): Decided => {
     const found = findOpenRefundRequest(tx, refundRequestId);
     if (!found.ok) return found;
 
@@ -722,6 +804,7 @@ export function declineRefundRequest(
 
     return {
       ok: true,
+      purchase: found.purchase,
       email: buildDecisionEmail(
         tx,
         found.purchase,
@@ -729,6 +812,75 @@ export function declineRefundRequest(
         trimmedNote
       ),
     };
+  });
+  if (!decided.ok) return decided;
+
+  await notifyDecision(
+    db,
+    refundRequestId,
+    decided.purchase,
+    RefundStatus.Declined,
+    trimmedNote,
+    platformAdminId,
+    notifications
+  );
+
+  return { ok: true, email: decided.email };
+}
+
+/**
+ * Tells the buyer (a Student, or the Team Admin for a Team Licence) how their
+ * Refund Request was decided. Called after the decision is committed. Other
+ * Platform Admins' Open Refund Request Notifications are left as they are.
+ */
+async function notifyDecision(
+  db: Db,
+  refundRequestId: number,
+  purchase: Purchase,
+  decision: RefundStatus.Approved | RefundStatus.Declined,
+  note: string | null,
+  platformAdminId: number,
+  notifications: Notifications
+): Promise<void> {
+  const buyer = db
+    .select()
+    .from(users)
+    .where(eq(users.id, purchase.userId))
+    .get();
+  const platformAdmin = db
+    .select()
+    .from(users)
+    .where(eq(users.id, platformAdminId))
+    .get();
+  const course = db
+    .select()
+    .from(courses)
+    .where(eq(courses.id, purchase.courseId))
+    .get();
+  if (!buyer || !course) return;
+
+  const kind = kindOf(getSeats(db, purchase.id));
+  const notificationKind =
+    decision === RefundStatus.Approved
+      ? "refund-request-approved"
+      : "refund-request-declined";
+
+  await notify(notifications, {
+    kind: notificationKind,
+    recipients: [toPerson(buyer)],
+    actor: platformAdmin ? toPerson(platformAdmin) : null,
+    data: {
+      refundRequestId,
+      courseTitle: course.title,
+      purchase:
+        kind === "team_licence" ? "Team Licence" : "Individual Purchase",
+      amount: formatPrice(purchase.amountPaid),
+      decisionNote: note,
+      // Where the buyer sees this Refund Request: the team page for a Team
+      // Licence, their Settings for an Individual Purchase.
+      url: kind === "team_licence" ? "/team" : "/settings",
+    },
+    idempotencyKey: `${notificationKind}:${refundRequestId}`,
   });
 }
 

@@ -1,17 +1,23 @@
-import { and, eq } from "drizzle-orm";
+import { and, count, eq, isNull } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
-import { coupons, enrollments, purchases } from "~/db/schema";
+import { coupons, courses, enrollments, purchases, users } from "~/db/schema";
 import { enrollStudent } from "~/lib/enrollments.server";
+import {
+  notify,
+  type NotificationPerson,
+  type Notifications,
+} from "~/lib/notifications.server";
 import { getSeatAvailability } from "~/lib/refunds.server";
-import type { Notifications } from "~/lib/notifications.server";
 
 // ─── Seats ───
 // Claiming a Seat on a Team Licence by its code. A successful claim marks the
-// Seat claimed and enrolls the person who claimed it.
+// Seat claimed, enrolls the person who claimed it, and then (best effort)
+// sends the owning Team Admin a Seat claimed Notification.
 //
-// Takes the database first and `now` last, so tests can hand in an in-memory
-// database and a fixed clock.
+// Takes the database first, the Notifications port just before `now`, and
+// `now` last, so tests can hand in an in-memory database, a fake port and a
+// fixed clock.
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -94,5 +100,68 @@ export async function claimSeat(
     now
   );
 
+  if (purchase) {
+    await notifySeatClaimed(db, seat, purchase.userId, userId, notifications);
+  }
+
   return { ok: true, enrollment };
+}
+
+function findPerson(db: Db, id: number): NotificationPerson | undefined {
+  return db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(users)
+    .where(eq(users.id, id))
+    .get();
+}
+
+/** Unclaimed Seats still available on this Team Licence. */
+function countSeatsLeft(db: Db, purchaseId: number): number {
+  const row = db
+    .select({ seatsLeft: count() })
+    .from(coupons)
+    .where(
+      and(
+        eq(coupons.purchaseId, purchaseId),
+        isNull(coupons.redeemedAt),
+        isNull(coupons.refundedAt)
+      )
+    )
+    .get();
+  return row?.seatsLeft ?? 0;
+}
+
+/** One Seat claimed Notification per claim, to the Team Admin who bought it. */
+async function notifySeatClaimed(
+  db: Db,
+  seat: typeof coupons.$inferSelect,
+  teamAdminId: number,
+  claimerId: number,
+  notifications: Notifications
+): Promise<void> {
+  const teamAdmin = findPerson(db, teamAdminId);
+  const claimer = findPerson(db, claimerId);
+  const course = db
+    .select({ title: courses.title })
+    .from(courses)
+    .where(eq(courses.id, seat.courseId))
+    .get();
+  if (!teamAdmin || !claimer || !course) return;
+
+  await notify(notifications, {
+    kind: "seat-claimed",
+    recipients: [teamAdmin],
+    actor: claimer,
+    data: {
+      courseTitle: course.title,
+      seatsLeft: countSeatsLeft(db, seat.purchaseId),
+      url: "/team",
+    },
+    idempotencyKey: `seat-claimed:${seat.id}`,
+  });
 }
