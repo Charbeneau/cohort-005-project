@@ -169,10 +169,7 @@ export async function action({ request }: Route.ActionArgs) {
       );
     } catch (error) {
       console.error("[notifications] could not save a preference", error);
-      return data(
-        { preferenceError: "Couldn't save that change. Please try again." },
-        { status: 502 }
-      );
+      throw data(PREFERENCE_SAVE_FAILED, { status: 502 });
     }
     return { preferenceSaved: true };
   }
@@ -187,6 +184,30 @@ export async function action({ request }: Route.ActionArgs) {
     defaultNotifications()
   );
   return { success: true };
+}
+
+const PREFERENCE_SAVE_FAILED = "Couldn't save that change. Please try again.";
+
+/**
+ * A failed preference save is thrown by the action like any other failure,
+ * but it mustn't take the page over with the error boundary: the switch
+ * stays on the page, a toast says what happened, and revalidation flips the
+ * switch back to what is stored.
+ */
+export async function clientAction({ serverAction }: Route.ClientActionArgs) {
+  try {
+    return await serverAction();
+  } catch (error) {
+    if (
+      isRouteErrorResponse(error) &&
+      error.status === 502 &&
+      error.data === PREFERENCE_SAVE_FAILED
+    ) {
+      toast.error(PREFERENCE_SAVE_FAILED);
+      return { preferenceSaved: false };
+    }
+    throw error;
+  }
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
@@ -372,20 +393,12 @@ function NotificationSwitch({
   description: string;
   enabled: boolean;
 }) {
-  const fetcher = useFetcher<typeof action>();
+  // A failed save is toasted by `clientAction`; once the fetcher settles the
+  // switch shows `enabled` again, which revalidation has re-read.
+  const fetcher = useFetcher<typeof clientAction>();
   const pending = fetcher.formData?.get("enabled");
   const checked = typeof pending === "string" ? pending === "on" : enabled;
   const id = `notification-switch-${category}`;
-
-  useEffect(() => {
-    if (
-      fetcher.state === "idle" &&
-      fetcher.data &&
-      "preferenceError" in fetcher.data
-    ) {
-      toast.error(fetcher.data.preferenceError);
-    }
-  }, [fetcher.state, fetcher.data]);
 
   return (
     <div className="flex items-start justify-between gap-4">
