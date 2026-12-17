@@ -21,7 +21,7 @@ export function defaultPreference(
   category: NotificationCategory,
   _channel: NotificationChannel
 ): boolean {
-  return category !== "enrollments";
+  return category !== "enrollment";
 }
 
 /** Every category × channel switch, as the person would receive today. */
@@ -82,7 +82,7 @@ function effective(stored: NotificationPreferences): EffectivePreferences {
     "refund-request-updates": channelsOf("refund-request-updates"),
     "open-refund-requests": channelsOf("open-refund-requests"),
     "seat-claims": channelsOf("seat-claims"),
-    enrollments: channelsOf("enrollments"),
+    enrollment: channelsOf("enrollment"),
     "discussion-questions": channelsOf("discussion-questions"),
     "discussion-replies": channelsOf("discussion-replies"),
   };

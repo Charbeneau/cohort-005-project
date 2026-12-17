@@ -59,7 +59,7 @@ const SWITCH_LABELS: Record<
     label: "Seat claims",
     description: "When someone claims a Seat on your Team Licence.",
   },
-  enrollments: {
+  enrollment: {
     label: "Enrollments",
     description: "When a Student enrolls in a course you teach.",
   },

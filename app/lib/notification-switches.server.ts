@@ -56,7 +56,7 @@ export function visibleNotificationCategories(
     "refund-request-updates": hasPurchase,
     "open-refund-requests": isPlatformAdmin,
     "seat-claims": isTeamAdmin,
-    enrollments: isInstructor,
+    enrollment: isInstructor,
     "discussion-questions": isInstructor,
     "discussion-replies": true,
   };

@@ -150,7 +150,7 @@ describe("syncing every user (seed and backfill)", () => {
     await changeNotificationPreference(
       notifications,
       base.instructor.id,
-      "enrollments",
+      "enrollment",
       "feed",
       true
     );
@@ -162,6 +162,6 @@ describe("syncing every user (seed and backfill)", () => {
     expect(notifications.preferenceWrites).toHaveLength(writesBefore);
     expect(
       await notifications.getPreferences(base.instructor.id)
-    ).toMatchObject({ enrollments: { feed: true } });
+    ).toMatchObject({ enrollment: { feed: true } });
   });
 });
