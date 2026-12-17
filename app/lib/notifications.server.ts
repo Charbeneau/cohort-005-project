@@ -11,6 +11,10 @@ import {
   signKnockUserToken,
 } from "~/lib/notifications-knock.server";
 import { loadKnockEnv } from "~/lib/knock-env.server";
+import { eq } from "drizzle-orm";
+import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import * as schema from "~/db/schema";
+import { users } from "~/db/schema";
 
 export type {
   NotificationCategory,
@@ -202,39 +206,67 @@ export async function getNotificationFeedConnection(
   }
 }
 
+/** The fields of a user a Notification needs to name them. */
+export function toNotificationPerson(
+  user: Pick<typeof users.$inferSelect, "id" | "name" | "email" | "avatarUrl">
+): NotificationPerson {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    avatarUrl: user.avatarUrl,
+  };
+}
+
+/** Looks a user up as a NotificationPerson; undefined if there's no such user. */
+export function findNotificationPerson(
+  db: BetterSQLite3Database<typeof schema>,
+  userId: number
+): NotificationPerson | undefined {
+  const user = db.select().from(users).where(eq(users.id, userId)).get();
+  return user ? toNotificationPerson(user) : undefined;
+}
+
 /**
- * Sends a Notification, best effort: a failure is logged and swallowed so it
- * can never fail the domain action that caused it. Nothing is sent to nobody.
+ * Runs a call to the Notifications port best effort: a failure is logged as
+ * "`what` failed" and swallowed, so it can never fail the domain action that
+ * caused it.
+ */
+export async function bestEffort(
+  what: string,
+  work: () => Promise<void>
+): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    console.error(`[notifications] ${what} failed`, error);
+  }
+}
+
+/**
+ * Sends a Notification, best effort (see `bestEffort`). Nothing is sent to
+ * nobody.
  */
 export async function notify(
   notifications: Notifications,
   notification: NotificationTrigger
 ): Promise<void> {
   if (notification.recipients.length === 0) return;
-  try {
-    await notifications.trigger(notification);
-  } catch (error) {
-    console.error(
-      `[notifications] ${notification.kind} (${notification.idempotencyKey}) failed`,
-      error
-    );
-  }
+  await bestEffort(
+    `${notification.kind} (${notification.idempotencyKey})`,
+    () => notifications.trigger(notification)
+  );
 }
 
 /**
- * Takes a deleted comment's Notifications out of the feed, best effort: a
- * failure is logged and swallowed so it can never fail the deletion.
+ * Takes a deleted comment's Notifications out of the feed, best effort (see
+ * `bestEffort`).
  */
 export async function archiveNotificationsForComment(
   notifications: Notifications,
   commentId: number
 ): Promise<void> {
-  try {
-    await notifications.archiveForComment(commentId);
-  } catch (error) {
-    console.error(
-      `[notifications] archiving for comment ${commentId} failed`,
-      error
-    );
-  }
+  await bestEffort(`archiving for comment ${commentId}`, () =>
+    notifications.archiveForComment(commentId)
+  );
 }

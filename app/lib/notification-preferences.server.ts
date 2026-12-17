@@ -3,10 +3,11 @@ import {
   type NotificationCategory,
   type NotificationChannel,
 } from "~/lib/notification-catalogue";
-import type {
-  NotificationPerson,
-  NotificationPreferences,
-  Notifications,
+import {
+  bestEffort,
+  type NotificationPerson,
+  type NotificationPreferences,
+  type Notifications,
 } from "~/lib/notifications.server";
 
 // ─── User sync and Notification preferences ───
@@ -39,7 +40,7 @@ export async function syncUser(
   notifications: Notifications,
   person: NotificationPerson
 ): Promise<void> {
-  try {
+  await bestEffort(`syncing user ${person.id}`, async () => {
     await notifications.syncUser(person);
 
     const stored = await notifications.getPreferences(person.id);
@@ -56,9 +57,7 @@ export async function syncUser(
       merged[category] = channels;
     }
     if (missingAny) await notifications.setPreferences(person.id, merged);
-  } catch (error) {
-    console.error(`[notifications] syncing user ${person.id} failed`, error);
-  }
+  });
 }
 
 /**

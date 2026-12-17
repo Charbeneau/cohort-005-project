@@ -30,7 +30,7 @@ import {
 import { formatPrice } from "~/lib/utils";
 import {
   notify,
-  type NotificationPerson,
+  toNotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
 import {
@@ -369,15 +369,6 @@ export function getRefundOffer(
   };
 }
 
-function toPerson(user: typeof users.$inferSelect): NotificationPerson {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    avatarUrl: user.avatarUrl,
-  };
-}
-
 export type Email = { to: string; subject: string; body: string };
 
 export type RaiseResult =
@@ -420,7 +411,7 @@ export async function raiseRefundRequest(
 
   await notify(notifications, {
     kind: "refund-request-confirmed",
-    recipients: [toPerson(buyer)],
+    recipients: [toNotificationPerson(buyer)],
     actor: null,
     data: {
       refundRequestId: refundRequest.id,
@@ -441,8 +432,8 @@ export async function raiseRefundRequest(
 
   await notify(notifications, {
     kind: "open-refund-request",
-    recipients: platformAdmins.map(toPerson),
-    actor: toPerson(buyer),
+    recipients: platformAdmins.map(toNotificationPerson),
+    actor: toNotificationPerson(buyer),
     data: {
       refundRequestId: refundRequest.id,
       courseTitle: course.title,
@@ -869,8 +860,8 @@ async function notifyDecision(
 
   await notify(notifications, {
     kind: notificationKind,
-    recipients: [toPerson(buyer)],
-    actor: platformAdmin ? toPerson(platformAdmin) : null,
+    recipients: [toNotificationPerson(buyer)],
+    actor: platformAdmin ? toNotificationPerson(platformAdmin) : null,
     data: {
       refundRequestId,
       courseTitle: course.title,
