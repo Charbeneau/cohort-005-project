@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { createComment, deleteComment, updateComment } from "./comments.server";
+import { fakeNotifications } from "./notifications.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -10,10 +11,12 @@ const NOW = new Date(2026, 9, 6, 12, 0, 0);
 let db: TestDb;
 let base: ReturnType<typeof seedBaseData>;
 let lessonId: number;
+let notifications: ReturnType<typeof fakeNotifications>;
 
 beforeEach(() => {
   db = createTestDb();
   base = seedBaseData(db);
+  notifications = fakeNotifications();
 
   const module = db
     .insert(schema.modules)
@@ -23,19 +26,20 @@ beforeEach(() => {
 
   lessonId = db
     .insert(schema.lessons)
-    .values({ moduleId: module.id, title: "Lesson 1", position: 1 })
+    .values({ moduleId: module.id, title: "Getting started", position: 1 })
     .returning()
     .get().id;
 });
 
 describe("creating a Discussion Question", () => {
-  it("posts a trimmed top-level comment on the lesson", () => {
-    const question = createComment(
+  it("posts a trimmed top-level comment on the lesson", async () => {
+    const question = await createComment(
       db,
       base.user.id,
       lessonId,
       null,
       "  How do I start?  ",
+      notifications,
       NOW
     );
 
@@ -49,39 +53,56 @@ describe("creating a Discussion Question", () => {
     });
   });
 
-  it("refuses an empty comment", () => {
-    expect(() =>
-      createComment(db, base.user.id, lessonId, null, "   ", NOW)
-    ).toThrow("Comment cannot be empty");
+  it("refuses an empty comment", async () => {
+    await expect(
+      createComment(db, base.user.id, lessonId, null, "   ", notifications, NOW)
+    ).rejects.toThrow("Comment cannot be empty");
   });
 
-  it("refuses a comment over 5000 characters", () => {
-    expect(() =>
-      createComment(db, base.user.id, lessonId, null, "x".repeat(5001), NOW)
-    ).toThrow("Comment must be 5000 characters or fewer");
+  it("refuses a comment over 5000 characters", async () => {
+    await expect(
+      createComment(
+        db,
+        base.user.id,
+        lessonId,
+        null,
+        "x".repeat(5001),
+        notifications,
+        NOW
+      )
+    ).rejects.toThrow("Comment must be 5000 characters or fewer");
   });
 
-  it("refuses a comment on a lesson that doesn't exist", () => {
-    expect(() =>
-      createComment(db, base.user.id, 9999, null, "Hello", NOW)
-    ).toThrow("Lesson not found");
+  it("refuses a comment on a lesson that doesn't exist", async () => {
+    await expect(
+      createComment(db, base.user.id, 9999, null, "Hello", notifications, NOW)
+    ).rejects.toThrow("Lesson not found");
   });
 });
 
 describe("creating a Discussion Reply", () => {
-  function askQuestion() {
-    return createComment(db, base.user.id, lessonId, null, "Why?", NOW);
+  async function askQuestion() {
+    return await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Why?",
+      notifications,
+      NOW
+    );
   }
 
-  it("posts a reply under the Discussion Question", () => {
-    const question = askQuestion();
+  it("posts a reply under the Discussion Question", async () => {
+    const question = await askQuestion();
 
-    const reply = createComment(
+    const reply = await createComment(
       db,
       base.instructor.id,
       lessonId,
       question.id,
       "Because.",
+      notifications,
       NOW
     );
 
@@ -93,52 +114,78 @@ describe("creating a Discussion Reply", () => {
     });
   });
 
-  it("refuses a reply to a comment that doesn't exist", () => {
-    expect(() =>
-      createComment(db, base.instructor.id, lessonId, 9999, "Hi", NOW)
-    ).toThrow("Parent comment not found");
+  it("refuses a reply to a comment that doesn't exist", async () => {
+    await expect(
+      createComment(
+        db,
+        base.instructor.id,
+        lessonId,
+        9999,
+        "Hi",
+        notifications,
+        NOW
+      )
+    ).rejects.toThrow("Parent comment not found");
   });
 
-  it("refuses a reply posted to a different lesson from its question", () => {
-    const question = askQuestion();
+  it("refuses a reply posted to a different lesson from its question", async () => {
+    const question = await askQuestion();
     const otherLessonId = db
       .insert(schema.lessons)
       .values({ moduleId: 1, title: "Lesson 2", position: 2 })
       .returning()
       .get().id;
 
-    expect(() =>
+    await expect(
       createComment(
         db,
         base.instructor.id,
         otherLessonId,
         question.id,
         "Hi",
+        notifications,
         NOW
       )
-    ).toThrow("Parent comment belongs to a different lesson");
+    ).rejects.toThrow("Parent comment belongs to a different lesson");
   });
 
-  it("refuses a reply to a reply", () => {
-    const question = askQuestion();
-    const reply = createComment(
+  it("refuses a reply to a reply", async () => {
+    const question = await askQuestion();
+    const reply = await createComment(
       db,
       base.instructor.id,
       lessonId,
       question.id,
       "Because.",
+      notifications,
       NOW
     );
 
-    expect(() =>
-      createComment(db, base.user.id, lessonId, reply.id, "Thanks", NOW)
-    ).toThrow("Replies can only be one level deep");
+    await expect(
+      createComment(
+        db,
+        base.user.id,
+        lessonId,
+        reply.id,
+        "Thanks",
+        notifications,
+        NOW
+      )
+    ).rejects.toThrow("Replies can only be one level deep");
   });
 });
 
 describe("editing a comment", () => {
-  it("lets the author change the body and marks it edited", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
+  it("lets the author change the body and marks it edited", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
 
     const edited = updateComment(db, question.id, base.user.id, " Hello ", NOW);
 
@@ -148,8 +195,16 @@ describe("editing a comment", () => {
     });
   });
 
-  it("refuses an edit by someone other than the author", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
+  it("refuses an edit by someone other than the author", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
 
     expect(() =>
       updateComment(db, question.id, base.instructor.id, "Hello", NOW)
@@ -160,8 +215,16 @@ describe("editing a comment", () => {
 describe("deleting a comment", () => {
   const LATER = new Date(2026, 9, 7, 9, 0, 0);
 
-  it("soft deletes the author's own comment, keeping its body", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
+  it("soft deletes the author's own comment, keeping its body", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
 
     const deleted = deleteComment(db, question.id, base.user.id, false, LATER);
 
@@ -172,8 +235,16 @@ describe("deleting a comment", () => {
     });
   });
 
-  it("lets staff delete someone else's comment", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
+  it("lets staff delete someone else's comment", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
 
     const deleted = deleteComment(
       db,
@@ -186,16 +257,32 @@ describe("deleting a comment", () => {
     expect(deleted.deletedAt).toBe(LATER.toISOString());
   });
 
-  it("refuses a non-staff user deleting someone else's comment", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
+  it("refuses a non-staff user deleting someone else's comment", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
 
     expect(() =>
       deleteComment(db, question.id, base.instructor.id, false, LATER)
     ).toThrow("You can only delete your own comments");
   });
 
-  it("leaves an already deleted comment's deletion time alone", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
+  it("leaves an already deleted comment's deletion time alone", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
     deleteComment(db, question.id, base.user.id, false, NOW);
 
     const again = deleteComment(db, question.id, base.user.id, false, LATER);
@@ -203,14 +290,23 @@ describe("deleting a comment", () => {
     expect(again.deletedAt).toBe(NOW.toISOString());
   });
 
-  it("keeps replies under a deleted Discussion Question", () => {
-    const question = createComment(db, base.user.id, lessonId, null, "Hi", NOW);
-    const reply = createComment(
+  it("keeps replies under a deleted Discussion Question", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "Hi",
+      notifications,
+      NOW
+    );
+    const reply = await createComment(
       db,
       base.instructor.id,
       lessonId,
       question.id,
       "Hello",
+      notifications,
       NOW
     );
 
@@ -221,9 +317,173 @@ describe("deleting a comment", () => {
     ).not.toThrow();
   });
 
-  it("refuses to delete a comment that doesn't exist", () => {
+  it("refuses to delete a comment that doesn't exist", async () => {
     expect(() => deleteComment(db, 9999, base.user.id, true, LATER)).toThrow(
       "Comment not found"
     );
+  });
+});
+
+describe("notifying on a Discussion Reply", () => {
+  function addStudent(name: string) {
+    return db
+      .insert(schema.users)
+      .values({
+        name,
+        email: `${name.toLowerCase()}@example.com`,
+        role: schema.UserRole.Student,
+        avatarUrl: `https://avatars.example/${name}.png`,
+      })
+      .returning()
+      .get();
+  }
+
+  it("a reply by someone else notifies the Discussion Question's author", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "How do I start?",
+      notifications,
+      NOW
+    );
+    const sam = addStudent("Sam");
+
+    const reply = await createComment(
+      db,
+      sam.id,
+      lessonId,
+      question.id,
+      "  Run the setup script first.  ",
+      notifications,
+      NOW
+    );
+
+    expect(notifications.triggers).toEqual([
+      {
+        kind: "discussion-reply",
+        recipients: [
+          {
+            id: base.user.id,
+            name: "Test User",
+            email: "test@example.com",
+            avatarUrl: null,
+          },
+        ],
+        actor: {
+          id: sam.id,
+          name: "Sam",
+          email: "sam@example.com",
+          avatarUrl: "https://avatars.example/Sam.png",
+        },
+        data: {
+          commentId: reply.id,
+          questionId: question.id,
+          lessonId,
+          lessonTitle: "Getting started",
+          courseSlug: "test-course",
+          courseTitle: "Test Course",
+          snippet: "Run the setup script first.",
+          url: `/courses/test-course/lessons/${lessonId}#comment-${reply.id}`,
+        },
+        idempotencyKey: `discussion-reply:${reply.id}`,
+      },
+    ]);
+  });
+
+  it("the author replying in their own Discussion Question notifies nobody", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "How do I start?",
+      notifications,
+      NOW
+    );
+
+    await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      question.id,
+      "Never mind, found it.",
+      notifications,
+      NOW
+    );
+
+    expect(notifications.triggers).toEqual([]);
+  });
+
+  it("still posts the reply when sending the Notification fails", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "How do I start?",
+      notifications,
+      NOW
+    );
+    const knockIsDown = fakeNotifications({
+      failWith: new Error("Knock is down"),
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const reply = await createComment(
+      db,
+      base.instructor.id,
+      lessonId,
+      question.id,
+      "Run the setup script first.",
+      knockIsDown,
+      NOW
+    );
+
+    expect(reply).toMatchObject({
+      parentId: question.id,
+      body: "Run the setup script first.",
+    });
+  });
+
+  it("a reply under the Instructor's own top-level comment notifies nobody, because that comment isn't a Discussion Question", async () => {
+    const announcement = await createComment(
+      db,
+      base.instructor.id,
+      lessonId,
+      null,
+      "Welcome to the course!",
+      notifications,
+      NOW
+    );
+
+    await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      announcement.id,
+      "Thanks!",
+      notifications,
+      NOW
+    );
+
+    expect(notifications.triggers).toEqual([]);
+  });
+
+  it("posting a Discussion Question sends no Discussion Reply Notification", async () => {
+    await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "How do I start?",
+      notifications,
+      NOW
+    );
+
+    expect(
+      notifications.triggers.filter((t) => t.kind === "discussion-reply")
+    ).toEqual([]);
   });
 });

@@ -15,6 +15,7 @@ import { cn, daysSince, formatRelativeTime } from "~/lib/utils";
 import { MAX_COMMENT_LENGTH } from "~/lib/comments";
 import { parseFormData } from "~/lib/validation";
 import { createComment } from "~/lib/comments.server";
+import { defaultNotifications } from "~/lib/notifications.server";
 import { db } from "~/db";
 import {
   comments,
@@ -166,14 +167,18 @@ export async function action({ request }: Route.ActionArgs) {
   // Answering as the course's voice — so it must be the course's own
   // instructor, or an admin.
   const access = await requireStaff(request, course.courseId);
+  if (access.userId === null) {
+    throw data("Select a user from the DevUI panel.", { status: 401 });
+  }
 
   try {
-    createComment(
+    await createComment(
       db,
-      access.userId!,
+      access.userId,
       question.lessonId,
       question.id,
       parsed.data.body,
+      defaultNotifications(),
       new Date()
     );
   } catch (error) {
