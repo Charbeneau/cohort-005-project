@@ -6,6 +6,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  ne,
   sql,
 } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
@@ -29,7 +30,7 @@ import {
 import { formatPrice } from "~/lib/utils";
 import {
   notify,
-  type NotificationPerson,
+  toNotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
 import {
@@ -368,15 +369,6 @@ export function getRefundOffer(
   };
 }
 
-function toPerson(user: typeof users.$inferSelect): NotificationPerson {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    avatarUrl: user.avatarUrl,
-  };
-}
-
 export type Email = { to: string; subject: string; body: string };
 
 export type RaiseResult =
@@ -419,7 +411,7 @@ export async function raiseRefundRequest(
 
   await notify(notifications, {
     kind: "refund-request-confirmed",
-    recipients: [toPerson(buyer)],
+    recipients: [toNotificationPerson(buyer)],
     actor: null,
     data: {
       refundRequestId: refundRequest.id,
@@ -430,17 +422,18 @@ export async function raiseRefundRequest(
     idempotencyKey: `refund-request-confirmed:${refundRequest.id}`,
   });
 
-  // Worked out now rather than synced: role isn't kept in the vendor.
+  // Worked out now rather than synced: role isn't kept in the vendor. A
+  // Platform Admin who raises their own Refund Request isn't told about it.
   const platformAdmins = db
     .select()
     .from(users)
-    .where(eq(users.role, UserRole.Admin))
+    .where(and(eq(users.role, UserRole.Admin), ne(users.id, buyer.id)))
     .all();
 
   await notify(notifications, {
     kind: "open-refund-request",
-    recipients: platformAdmins.map(toPerson),
-    actor: toPerson(buyer),
+    recipients: platformAdmins.map(toNotificationPerson),
+    actor: toNotificationPerson(buyer),
     data: {
       refundRequestId: refundRequest.id,
       courseTitle: course.title,
@@ -867,8 +860,8 @@ async function notifyDecision(
 
   await notify(notifications, {
     kind: notificationKind,
-    recipients: [toPerson(buyer)],
-    actor: platformAdmin ? toPerson(platformAdmin) : null,
+    recipients: [toNotificationPerson(buyer)],
+    actor: platformAdmin ? toNotificationPerson(platformAdmin) : null,
     data: {
       refundRequestId,
       courseTitle: course.title,

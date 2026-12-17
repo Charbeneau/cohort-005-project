@@ -3,9 +3,9 @@ import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
 import { UserRole, users } from "~/db/schema";
 import { syncUser } from "~/lib/notification-preferences.server";
-import type {
-  NotificationPerson,
-  Notifications,
+import {
+  toNotificationPerson,
+  type Notifications,
 } from "~/lib/notifications.server";
 
 // ─── Users ───
@@ -18,15 +18,6 @@ import type {
 
 type Db = BetterSQLite3Database<typeof schema>;
 type User = typeof users.$inferSelect;
-
-function personOf(user: User): NotificationPerson {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    avatarUrl: user.avatarUrl,
-  };
-}
 
 function findUser(db: Db, userId: number) {
   return db.select().from(users).where(eq(users.id, userId)).get();
@@ -50,7 +41,7 @@ export async function signUp(
     .values({ name, email, role: UserRole.Student, avatarUrl: null })
     .returning()
     .get();
-  await syncUser(notifications, personOf(user));
+  await syncUser(notifications, toNotificationPerson(user));
   return { user, created: true };
 }
 
@@ -72,7 +63,7 @@ export async function updateProfile(
     .returning()
     .get();
   if (user.name !== before.name) {
-    await syncUser(notifications, personOf(user));
+    await syncUser(notifications, toNotificationPerson(user));
   }
   return user;
 }
@@ -91,7 +82,7 @@ export async function updateUserDetails(
     .where(eq(users.id, userId))
     .returning()
     .get();
-  if (user) await syncUser(notifications, personOf(user));
+  if (user) await syncUser(notifications, toNotificationPerson(user));
   return user;
 }
 
@@ -106,7 +97,7 @@ export async function syncAllUsers(
 ): Promise<number> {
   const everyone = db.select().from(users).all();
   for (const user of everyone) {
-    await syncUser(notifications, personOf(user));
+    await syncUser(notifications, toNotificationPerson(user));
   }
   return everyone.length;
 }

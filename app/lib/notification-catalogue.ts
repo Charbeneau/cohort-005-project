@@ -27,7 +27,7 @@ export const NOTIFICATION_CATEGORIES = [
   "refund-request-updates",
   "open-refund-requests",
   "seat-claims",
-  "enrollments",
+  "enrollment",
   "discussion-questions",
   "discussion-replies",
 ] as const;
@@ -41,7 +41,7 @@ export const CATEGORY_OF_KIND: Record<NotificationKind, NotificationCategory> =
     "refund-request-declined": "refund-request-updates",
     "open-refund-request": "open-refund-requests",
     "seat-claimed": "seat-claims",
-    "new-enrollment": "enrollments",
+    "new-enrollment": "enrollment",
     "discussion-question": "discussion-questions",
     "discussion-reply": "discussion-replies",
   };

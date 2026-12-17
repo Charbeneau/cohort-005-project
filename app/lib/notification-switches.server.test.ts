@@ -82,7 +82,7 @@ describe("which Notification switches a person sees", () => {
 
   it("an Instructor sees Enrollments and Discussion Questions", () => {
     expect(visibleNotificationCategories(db, base.instructor.id)).toEqual([
-      "enrollments",
+      "enrollment",
       "discussion-questions",
       "discussion-replies",
     ]);
@@ -109,7 +109,7 @@ describe("which Notification switches a person sees", () => {
       "refund-request-updates",
       "open-refund-requests",
       "seat-claims",
-      "enrollments",
+      "enrollment",
       "discussion-questions",
       "discussion-replies",
     ]);

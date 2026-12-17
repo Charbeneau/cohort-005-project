@@ -321,6 +321,27 @@ describe("notifying on a new Refund Request", () => {
       [platformAdmin.id, secondAdmin.id].sort()
     );
   });
+
+  it("doesn't tell a Platform Admin about their own Refund Request", async () => {
+    const secondAdmin = db
+      .insert(schema.users)
+      .values({
+        name: "Kim Admin",
+        email: "kim@example.com",
+        role: UserRole.Admin,
+      })
+      .returning()
+      .get();
+    const purchase = buyForSelf(platformAdmin.id);
+
+    await raise(purchase.id, platformAdmin.id);
+
+    const open = notifications.triggers.filter(
+      (t) => t.kind === "open-refund-request"
+    );
+    expect(open).toHaveLength(1);
+    expect(open[0].recipients.map((r) => r.id)).toEqual([secondAdmin.id]);
+  });
 });
 
 describe("notifying on a decided Refund Request", () => {

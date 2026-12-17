@@ -37,7 +37,7 @@ describe("syncing a user", () => {
           "refund-request-updates": { feed: true },
           "open-refund-requests": { feed: true },
           "seat-claims": { feed: true },
-          enrollments: { feed: false },
+          enrollment: { feed: false },
           "discussion-questions": { feed: true },
           "discussion-replies": { feed: true },
         },
@@ -52,7 +52,7 @@ describe("syncing a user", () => {
           "refund-request-updates": { feed: true },
           "open-refund-requests": { feed: true },
           "seat-claims": { feed: true },
-          enrollments: { feed: true },
+          enrollment: { feed: true },
           "discussion-questions": { feed: false },
           "discussion-replies": { feed: true },
         },
@@ -72,7 +72,7 @@ describe("syncing a user", () => {
     await syncUser(notifications, SAM);
 
     expect(await getNotificationPreferences(notifications, 12)).toMatchObject({
-      enrollments: { feed: false },
+      enrollment: { feed: false },
       "discussion-replies": { feed: false },
       "discussion-questions": { feed: true },
     });
@@ -100,7 +100,7 @@ describe("reading a person's preferences", () => {
       12
     );
 
-    expect(preferences.enrollments).toEqual({ feed: false });
+    expect(preferences.enrollment).toEqual({ feed: false });
     expect(preferences["discussion-replies"]).toEqual({ feed: true });
   });
 });
@@ -110,7 +110,7 @@ describe("changing one preference", () => {
     const notifications = fakeNotifications({
       preferences: {
         12: {
-          enrollments: { feed: true },
+          enrollment: { feed: true },
           "discussion-questions": { feed: false },
         },
       },
@@ -128,7 +128,7 @@ describe("changing one preference", () => {
       {
         userId: 12,
         preferences: {
-          enrollments: { feed: true },
+          enrollment: { feed: true },
           "discussion-questions": { feed: false },
           "discussion-replies": { feed: false },
         },
@@ -143,13 +143,13 @@ describe("changing one preference", () => {
     await changeNotificationPreference(
       notifications,
       12,
-      "enrollments",
+      "enrollment",
       "feed",
       true
     );
 
     const preferences = await getNotificationPreferences(notifications, 12);
-    expect(preferences.enrollments).toEqual({ feed: true });
+    expect(preferences.enrollment).toEqual({ feed: true });
     expect(preferences["seat-claims"]).toEqual({ feed: true });
   });
 
@@ -162,7 +162,7 @@ describe("changing one preference", () => {
       changeNotificationPreference(
         notifications,
         12,
-        "enrollments",
+        "enrollment",
         "feed",
         true
       )

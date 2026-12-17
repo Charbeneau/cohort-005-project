@@ -400,3 +400,40 @@ describe("presenting a New Enrollment Notification", () => {
     ).toBeNull();
   });
 });
+
+describe("linking a Notification", () => {
+  // The trigger data carries the link target, so the row goes wherever the
+  // Notification says rather than rebuilding the link itself.
+  it.each([
+    ["discussion-reply", discussionReply],
+    ["discussion-question", discussionQuestion],
+    ["seat-claimed", seatClaimed],
+    ["new-enrollment", newEnrollment],
+  ])("a %s row links to the url it carries", (_kind, make) => {
+    const notification = make();
+    const row = presentNotification({
+      ...notification,
+      data: { ...notification.data, url: "/somewhere/specific" },
+    });
+
+    expect(row?.href).toBe("/somewhere/specific");
+  });
+
+  it("an Open Refund Request row links to the url it carries", () => {
+    const row = presentNotification(
+      refundNotification(
+        "open-refund-request",
+        {
+          refundRequestId: 5,
+          courseTitle: "Intro to TypeScript",
+          amount: "$149.00",
+          reason: "It was not what I expected.",
+          url: "/admin/refunds?status=open",
+        },
+        { name: "Test User", avatarUrl: null }
+      )
+    );
+
+    expect(row?.href).toBe("/admin/refunds?status=open");
+  });
+});

@@ -1,12 +1,12 @@
 import { eq } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
-import { comments, courses, lessons, modules, users } from "~/db/schema";
+import { comments, courses, lessons, modules } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
 import {
   archiveNotificationsForComment,
+  findNotificationPerson,
   notify,
-  type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
 
@@ -38,19 +38,6 @@ function getLesson(db: Db, lessonId: number) {
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
     .innerJoin(courses, eq(modules.courseId, courses.id))
     .where(eq(lessons.id, lessonId))
-    .get();
-}
-
-function getPerson(db: Db, userId: number): NotificationPerson | undefined {
-  return db
-    .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      avatarUrl: users.avatarUrl,
-    })
-    .from(users)
-    .where(eq(users.id, userId))
     .get();
 }
 
@@ -147,8 +134,8 @@ async function notifyDiscussionQuestion(
 ) {
   if (question.userId === lesson.instructorId) return;
 
-  const instructor = getPerson(db, lesson.instructorId);
-  const asker = getPerson(db, question.userId);
+  const instructor = findNotificationPerson(db, lesson.instructorId);
+  const asker = findNotificationPerson(db, question.userId);
   if (!instructor || !asker) return;
 
   await notify(notifications, {
@@ -182,8 +169,8 @@ async function notifyDiscussionReply(
   if (question.userId === lesson.instructorId) return;
   if (reply.userId === question.userId) return;
 
-  const author = getPerson(db, question.userId);
-  const replier = getPerson(db, reply.userId);
+  const author = findNotificationPerson(db, question.userId);
+  const replier = findNotificationPerson(db, reply.userId);
   if (!author || !replier) return;
 
   await notify(notifications, {

@@ -1,11 +1,11 @@
 import { and, count, eq, isNull } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
-import { coupons, courses, enrollments, purchases, users } from "~/db/schema";
+import { coupons, courses, enrollments, purchases } from "~/db/schema";
 import { enrollStudent } from "~/lib/enrollments.server";
 import {
+  findNotificationPerson,
   notify,
-  type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
 import { getSeatAvailability } from "~/lib/refunds.server";
@@ -107,19 +107,6 @@ export async function claimSeat(
   return { ok: true, enrollment };
 }
 
-function findPerson(db: Db, id: number): NotificationPerson | undefined {
-  return db
-    .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      avatarUrl: users.avatarUrl,
-    })
-    .from(users)
-    .where(eq(users.id, id))
-    .get();
-}
-
 /** Unclaimed Seats still available on this Team Licence. */
 function countSeatsLeft(db: Db, purchaseId: number): number {
   const row = db
@@ -144,8 +131,8 @@ async function notifySeatClaimed(
   claimerId: number,
   notifications: Notifications
 ): Promise<void> {
-  const teamAdmin = findPerson(db, teamAdminId);
-  const claimer = findPerson(db, claimerId);
+  const teamAdmin = findNotificationPerson(db, teamAdminId);
+  const claimer = findNotificationPerson(db, claimerId);
   const course = db
     .select({ title: courses.title })
     .from(courses)

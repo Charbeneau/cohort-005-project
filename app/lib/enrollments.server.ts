@@ -1,10 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
-import { courses, enrollments, users } from "~/db/schema";
+import { courses, enrollments } from "~/db/schema";
 import {
+  findNotificationPerson,
   notify,
-  type NotificationPerson,
   type Notifications,
 } from "~/lib/notifications.server";
 
@@ -27,19 +27,6 @@ function findEnrollment(db: Db, userId: number, courseId: number) {
     .where(
       and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
     )
-    .get();
-}
-
-function findPerson(db: Db, userId: number): NotificationPerson | undefined {
-  return db
-    .select({
-      id: users.id,
-      name: users.name,
-      email: users.email,
-      avatarUrl: users.avatarUrl,
-    })
-    .from(users)
-    .where(eq(users.id, userId))
     .get();
 }
 
@@ -80,8 +67,8 @@ export async function enrollStudent(
 
   // A Notification is for something someone else did: an Instructor
   // enrolling in their own course isn't news to them.
-  const student = findPerson(db, userId);
-  const instructor = findPerson(db, course.instructorId);
+  const student = findNotificationPerson(db, userId);
+  const instructor = findNotificationPerson(db, course.instructorId);
   if (student && instructor && instructor.id !== student.id) {
     await notify(notifications, {
       kind: "new-enrollment",
