@@ -45,32 +45,31 @@ function avatarOf(notification: FeedNotification): NotificationAvatar {
     : { type: "cadence" };
 }
 
-function presentDiscussionReply(
-  notification: FeedNotification
+/** Where the row goes: the link target the trigger put in the data. */
+function hrefOf(data: NotificationData): string | null {
+  return text(data, "url");
+}
+
+/**
+ * Discussion Questions and Discussion Replies share one row shape: who, on
+ * which lesson, the comment as the snippet. Only the title differs.
+ */
+function presentDiscussion(
+  notification: FeedNotification,
+  titleFor: (actorName: string) => string
 ): NotificationRow | null {
   const { data } = notification;
-  const courseSlug = text(data, "courseSlug");
-  const lessonId = id(data, "lessonId");
-  const commentId = id(data, "commentId");
   const lessonTitle = text(data, "lessonTitle");
   const snippet = text(data, "snippet");
-  if (
-    courseSlug === null ||
-    lessonId === null ||
-    commentId === null ||
-    lessonTitle === null ||
-    snippet === null
-  ) {
-    return null;
-  }
+  if (lessonTitle === null || snippet === null) return null;
 
   return {
-    title: `${notification.actor?.name ?? "Someone"} replied to your Discussion Question`,
+    title: titleFor(notification.actor?.name ?? "Someone"),
     snippet,
     context: lessonTitle,
     icon: "discussion",
     avatar: avatarOf(notification),
-    href: `/courses/${courseSlug}/lessons/${lessonId}#comment-${commentId}`,
+    href: hrefOf(data),
     unread: notification.readAt === null,
   };
 }
@@ -79,9 +78,8 @@ function presentNewEnrollment(
   notification: FeedNotification
 ): NotificationRow | null {
   const { data } = notification;
-  const courseId = id(data, "courseId");
   const courseTitle = text(data, "courseTitle");
-  if (courseId === null || courseTitle === null) return null;
+  if (courseTitle === null) return null;
 
   const student =
     notification.actor?.name ?? text(data, "studentName") ?? "Someone";
@@ -91,37 +89,7 @@ function presentNewEnrollment(
     context: courseTitle,
     icon: "enrollment",
     avatar: avatarOf(notification),
-    href: `/instructor/${courseId}/students`,
-    unread: notification.readAt === null,
-  };
-}
-
-function presentDiscussionQuestion(
-  notification: FeedNotification
-): NotificationRow | null {
-  const { data } = notification;
-  const courseSlug = text(data, "courseSlug");
-  const lessonId = id(data, "lessonId");
-  const commentId = id(data, "commentId");
-  const lessonTitle = text(data, "lessonTitle");
-  const snippet = text(data, "snippet");
-  if (
-    courseSlug === null ||
-    lessonId === null ||
-    commentId === null ||
-    lessonTitle === null ||
-    snippet === null
-  ) {
-    return null;
-  }
-
-  return {
-    title: `${notification.actor?.name ?? "Someone"} asked a Discussion Question`,
-    snippet,
-    context: lessonTitle,
-    icon: "discussion",
-    avatar: avatarOf(notification),
-    href: `/courses/${courseSlug}/lessons/${lessonId}#comment-${commentId}`,
+    href: hrefOf(data),
     unread: notification.readAt === null,
   };
 }
@@ -145,7 +113,7 @@ function presentSeatClaimed(
     context: courseTitle,
     icon: "team",
     avatar: avatarOf(notification),
-    href: "/team",
+    href: hrefOf(data),
     unread: notification.readAt === null,
   };
 }
@@ -165,9 +133,9 @@ function presentRefundRequestConfirmed(
     snippet: `We have your Refund Request for ${amount}.`,
     context: courseTitle,
     icon: "refund",
-    // Sent by Cadence itself, and there's nothing to go and look at.
+    // Sent by Cadence itself; its data carries no link, so it goes nowhere.
     avatar: { type: "cadence" },
-    href: null,
+    href: hrefOf(data),
     unread: notification.readAt === null,
   };
 }
@@ -181,7 +149,6 @@ function presentRefundRequestDecided(
   const purchase = text(data, "purchase");
   const amount = text(data, "amount");
   const decisionNote = text(data, "decisionNote");
-  const url = text(data, "url");
   if (courseTitle === null || purchase === null || amount === null) {
     return null;
   }
@@ -199,7 +166,7 @@ function presentRefundRequestDecided(
     context: `${courseTitle} · ${purchase}`,
     icon: "refund",
     avatar: avatarOf(notification),
-    href: url,
+    href: hrefOf(data),
     unread: notification.readAt === null,
   };
 }
@@ -219,7 +186,7 @@ function presentOpenRefundRequest(
     context: courseTitle,
     icon: "refund",
     avatar: avatarOf(notification),
-    href: "/admin/refunds",
+    href: hrefOf(data),
     unread: notification.readAt === null,
   };
 }
@@ -231,7 +198,10 @@ export function presentNotification(
 
   switch (notification.kind) {
     case "discussion-reply":
-      return presentDiscussionReply(notification);
+      return presentDiscussion(
+        notification,
+        (name) => `${name} replied to your Discussion Question`
+      );
     case "seat-claimed":
       return presentSeatClaimed(notification);
     case "refund-request-confirmed":
@@ -245,6 +215,9 @@ export function presentNotification(
     case "new-enrollment":
       return presentNewEnrollment(notification);
     case "discussion-question":
-      return presentDiscussionQuestion(notification);
+      return presentDiscussion(
+        notification,
+        (name) => `${name} asked a Discussion Question`
+      );
   }
 }
