@@ -1,4 +1,5 @@
 import {
+  Check,
   GraduationCap,
   MessageSquare,
   Receipt,
@@ -47,23 +48,28 @@ function Avatar({
   );
 }
 
-/** One Notification in the popover. Renders only what the presenter says. */
+/**
+ * One Notification in the popover. Renders only what the presenter says.
+ * Unread rows get a ✓ that marks them read; read rows stay, faded.
+ */
 export function NotificationRow({
   row,
   sentAt,
   onOpen,
+  onMarkRead,
 }: {
   row: Row;
   sentAt: string;
   onOpen: () => void;
+  onMarkRead: () => void;
 }) {
   const Icon = ICONS[row.icon];
   return (
-    <li>
+    <li className="group relative">
       <button
         type="button"
         onClick={onOpen}
-        className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-accent"
+        className="flex w-full items-center gap-3 py-2.5 pl-4 pr-11 text-left hover:bg-accent"
       >
         <span className="relative shrink-0">
           <Avatar avatar={row.avatar} faded={!row.unread} />
@@ -91,6 +97,17 @@ export function NotificationRow({
           </span>
         </span>
       </button>
+      {row.unread && (
+        <button
+          type="button"
+          onClick={onMarkRead}
+          aria-label="Mark as read"
+          title="Mark as read"
+          className="absolute right-3 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground"
+        >
+          <Check className="size-3.5" />
+        </button>
+      )}
     </li>
   );
 }
