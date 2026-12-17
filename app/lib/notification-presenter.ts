@@ -75,6 +75,36 @@ function presentDiscussionReply(
   };
 }
 
+function presentDiscussionQuestion(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseSlug = text(data, "courseSlug");
+  const lessonId = id(data, "lessonId");
+  const commentId = id(data, "commentId");
+  const lessonTitle = text(data, "lessonTitle");
+  const snippet = text(data, "snippet");
+  if (
+    courseSlug === null ||
+    lessonId === null ||
+    commentId === null ||
+    lessonTitle === null ||
+    snippet === null
+  ) {
+    return null;
+  }
+
+  return {
+    title: `${notification.actor?.name ?? "Someone"} asked a Discussion Question`,
+    snippet,
+    context: lessonTitle,
+    icon: "discussion",
+    avatar: avatarOf(notification),
+    href: `/courses/${courseSlug}/lessons/${lessonId}#comment-${commentId}`,
+    unread: notification.readAt === null,
+  };
+}
+
 function seatsLeftText(seatsLeft: number): string {
   if (seatsLeft === 0) return "No Seats left";
   return seatsLeft === 1 ? "1 Seat left" : `${seatsLeft} Seats left`;
@@ -114,7 +144,8 @@ export function presentNotification(
     case "refund-request-declined":
     case "open-refund-request":
     case "new-enrollment":
-    case "discussion-question":
       return null;
+    case "discussion-question":
+      return presentDiscussionQuestion(notification);
   }
 }

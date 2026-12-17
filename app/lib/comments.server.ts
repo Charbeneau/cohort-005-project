@@ -4,6 +4,7 @@ import * as schema from "~/db/schema";
 import { comments, courses, lessons, modules, users } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
 import {
+  archiveNotificationsForComment,
   notify,
   type NotificationPerson,
   type Notifications,
@@ -125,6 +126,8 @@ export async function createComment(
 
   if (parent) {
     await notifyDiscussionReply(db, notifications, lesson, parent, comment);
+  } else {
+    await notifyDiscussionQuestion(db, notifications, lesson, comment);
   }
 
   return comment;
@@ -132,6 +135,38 @@ export async function createComment(
 
 type Lesson = NonNullable<ReturnType<typeof getLesson>>;
 type Comment = typeof comments.$inferSelect;
+
+// A Discussion Question notifies the course's Instructor. A top-level comment
+// by the Instructor isn't a Discussion Question (see GLOSSARY.md); anyone
+// else's is, a Platform Admin's included.
+async function notifyDiscussionQuestion(
+  db: Db,
+  notifications: Notifications,
+  lesson: Lesson,
+  question: Comment
+) {
+  if (question.userId === lesson.instructorId) return;
+
+  const instructor = getPerson(db, lesson.instructorId);
+  const asker = getPerson(db, question.userId);
+  if (!instructor || !asker) return;
+
+  await notify(notifications, {
+    kind: "discussion-question",
+    recipients: [instructor],
+    actor: asker,
+    data: {
+      commentId: question.id,
+      lessonId: lesson.lessonId,
+      lessonTitle: lesson.lessonTitle,
+      courseSlug: lesson.courseSlug,
+      courseTitle: lesson.courseTitle,
+      snippet: toSnippet(question.body),
+      url: `/courses/${lesson.courseSlug}/lessons/${lesson.lessonId}#comment-${question.id}`,
+    },
+    idempotencyKey: `discussion-question:${question.id}`,
+  });
+}
 
 // A Discussion Reply notifies the Discussion Question's author only, and
 // never about their own reply. A top-level comment by the course's
@@ -203,12 +238,17 @@ export function updateComment(
  * own; staff (the course's Instructor or a Platform Admin) may delete anyone's.
  * Replies under a deleted Discussion Question are left alone. Deleting an
  * already deleted comment changes nothing.
+ *
+ * The comment's own Notification is archived so it leaves the feed. The
+ * Notifications of replies under a deleted Discussion Question stay, as the
+ * replies themselves stay visible.
  */
-export function deleteComment(
+export async function deleteComment(
   db: Db,
   commentId: number,
   userId: number,
   isStaff: boolean,
+  notifications: Notifications,
   now: Date
 ) {
   const existing = getCommentById(db, commentId);
@@ -222,10 +262,14 @@ export function deleteComment(
     return existing;
   }
 
-  return db
+  const deleted = db
     .update(comments)
     .set({ deletedAt: now.toISOString() })
     .where(eq(comments.id, commentId))
     .returning()
     .get();
+
+  await archiveNotificationsForComment(notifications, commentId);
+
+  return deleted;
 }

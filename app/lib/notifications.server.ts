@@ -47,18 +47,32 @@ export type NotificationTrigger = {
 
 export interface Notifications {
   trigger(notification: NotificationTrigger): Promise<void>;
+  /**
+   * Archives every Notification a comment caused (those whose data carries
+   * this `commentId`), so they leave the Notification Feed.
+   */
+  archiveForComment(commentId: number): Promise<void>;
 }
 
-/** Records every trigger; optionally fails every call to test resilience. */
+/** Records every call; optionally fails every call to test resilience. */
 export function fakeNotifications(options: { failWith?: Error } = {}) {
   const triggers: NotificationTrigger[] = [];
+  const archivedCommentIds: number[] = [];
   return {
     triggers,
+    archivedCommentIds,
     async trigger(notification: NotificationTrigger) {
       if (options.failWith) throw options.failWith;
       triggers.push(notification);
     },
-  } satisfies Notifications & { triggers: NotificationTrigger[] };
+    async archiveForComment(commentId: number) {
+      if (options.failWith) throw options.failWith;
+      archivedCommentIds.push(commentId);
+    },
+  } satisfies Notifications & {
+    triggers: NotificationTrigger[];
+    archivedCommentIds: number[];
+  };
 }
 
 /** Logs instead of sending, for running the app without Knock keys. */
@@ -70,6 +84,11 @@ export function noopNotifications(
       const to = notification.recipients.map((r) => r.id).join(", ");
       log(
         `[notifications] ${notification.kind} → users ${to} (${notification.idempotencyKey}); Knock is not configured, so nothing was sent`
+      );
+    },
+    async archiveForComment(commentId) {
+      log(
+        `[notifications] archive for comment ${commentId}; Knock is not configured, so nothing was archived`
       );
     },
   };
@@ -124,6 +143,24 @@ export async function notify(
   } catch (error) {
     console.error(
       `[notifications] ${notification.kind} (${notification.idempotencyKey}) failed`,
+      error
+    );
+  }
+}
+
+/**
+ * Takes a deleted comment's Notifications out of the feed, best effort: a
+ * failure is logged and swallowed so it can never fail the deletion.
+ */
+export async function archiveNotificationsForComment(
+  notifications: Notifications,
+  commentId: number
+): Promise<void> {
+  try {
+    await notifications.archiveForComment(commentId);
+  } catch (error) {
+    console.error(
+      `[notifications] archiving for comment ${commentId} failed`,
       error
     );
   }
