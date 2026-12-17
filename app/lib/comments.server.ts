@@ -1,8 +1,13 @@
 import { eq } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
-import { comments, courses, lessons, modules } from "~/db/schema";
+import { comments, courses, lessons, modules, users } from "~/db/schema";
 import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
+import {
+  notify,
+  type NotificationPerson,
+  type Notifications,
+} from "~/lib/notifications.server";
 
 // ─── Comments ───
 // Posting, editing and deleting comments in a lesson's discussion: Discussion
@@ -10,7 +15,8 @@ import { MAX_COMMENT_LENGTH, MIN_COMMENT_LENGTH } from "~/lib/comments";
 // lesson page and the instructor questions page.
 //
 // Every function takes the database first and `now` last, so tests can hand in
-// an in-memory database and a fixed clock.
+// an in-memory database and a fixed clock. Posting also takes the
+// Notifications port (just before `now`), so tests can hand in the fake.
 
 type Db = BetterSQLite3Database<typeof schema>;
 
@@ -18,15 +24,43 @@ function getCommentById(db: Db, commentId: number) {
   return db.select().from(comments).where(eq(comments.id, commentId)).get();
 }
 
-function lessonExists(db: Db, lessonId: number) {
-  const found = db
-    .select({ courseId: courses.id })
+function getLesson(db: Db, lessonId: number) {
+  return db
+    .select({
+      lessonId: lessons.id,
+      lessonTitle: lessons.title,
+      courseSlug: courses.slug,
+      courseTitle: courses.title,
+      instructorId: courses.instructorId,
+    })
     .from(lessons)
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
     .innerJoin(courses, eq(modules.courseId, courses.id))
     .where(eq(lessons.id, lessonId))
     .get();
-  return found !== undefined;
+}
+
+function getPerson(db: Db, userId: number): NotificationPerson | undefined {
+  return db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      avatarUrl: users.avatarUrl,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .get();
+}
+
+const SNIPPET_LENGTH = 140;
+
+/** The comment as one short line, for a Notification row. */
+function toSnippet(body: string) {
+  const oneLine = body.replace(/\s+/g, " ").trim();
+  return oneLine.length > SNIPPET_LENGTH
+    ? `${oneLine.slice(0, SNIPPET_LENGTH - 1).trimEnd()}…`
+    : oneLine;
 }
 
 function assertValidBody(body: string) {
@@ -43,25 +77,29 @@ function assertValidBody(body: string) {
 }
 
 /**
- * Posts a Discussion Question (`parentId` null) or a Discussion Reply.
- * Throws an Error with a user-facing message when the comment is refused.
+ * Posts a Discussion Question (`parentId` null) or a Discussion Reply, then
+ * notifies whoever it concerns. Throws an Error with a user-facing message
+ * when the comment is refused; a failed Notification never fails the post.
  */
-export function createComment(
+export async function createComment(
   db: Db,
   userId: number,
   lessonId: number,
   parentId: number | null,
   body: string,
+  notifications: Notifications,
   now: Date
 ) {
   const trimmed = assertValidBody(body);
 
-  if (!lessonExists(db, lessonId)) {
+  const lesson = getLesson(db, lessonId);
+  if (!lesson) {
     throw new Error("Lesson not found");
   }
 
+  let parent: Comment | undefined;
   if (parentId !== null) {
-    const parent = getCommentById(db, parentId);
+    parent = getCommentById(db, parentId);
     if (!parent) {
       throw new Error("Parent comment not found");
     }
@@ -73,7 +111,7 @@ export function createComment(
     }
   }
 
-  return db
+  const comment = db
     .insert(comments)
     .values({
       userId,
@@ -84,6 +122,51 @@ export function createComment(
     })
     .returning()
     .get();
+
+  if (parent) {
+    await notifyDiscussionReply(db, notifications, lesson, parent, comment);
+  }
+
+  return comment;
+}
+
+type Lesson = NonNullable<ReturnType<typeof getLesson>>;
+type Comment = typeof comments.$inferSelect;
+
+// A Discussion Reply notifies the Discussion Question's author only, and
+// never about their own reply. A top-level comment by the course's
+// Instructor isn't a Discussion Question (see GLOSSARY.md), so replies under
+// it notify nobody.
+async function notifyDiscussionReply(
+  db: Db,
+  notifications: Notifications,
+  lesson: Lesson,
+  question: Comment,
+  reply: Comment
+) {
+  if (question.userId === lesson.instructorId) return;
+  if (reply.userId === question.userId) return;
+
+  const author = getPerson(db, question.userId);
+  const replier = getPerson(db, reply.userId);
+  if (!author || !replier) return;
+
+  await notify(notifications, {
+    kind: "discussion-reply",
+    recipients: [author],
+    actor: replier,
+    data: {
+      commentId: reply.id,
+      questionId: question.id,
+      lessonId: lesson.lessonId,
+      lessonTitle: lesson.lessonTitle,
+      courseSlug: lesson.courseSlug,
+      courseTitle: lesson.courseTitle,
+      snippet: toSnippet(reply.body),
+      url: `/courses/${lesson.courseSlug}/lessons/${lesson.lessonId}#comment-${reply.id}`,
+    },
+    idempotencyKey: `discussion-reply:${reply.id}`,
+  });
 }
 
 /** Changes the body of the author's own comment and marks it edited. */
