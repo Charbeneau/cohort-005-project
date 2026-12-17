@@ -1,4 +1,6 @@
 import type {
+  NotificationCategory,
+  NotificationChannel,
   NotificationData,
   NotificationKind,
 } from "~/lib/notification-catalogue";
@@ -45,8 +47,31 @@ export type NotificationTrigger = {
   idempotencyKey: string;
 };
 
+/**
+ * A person's stored choices, category × channel. A category or channel that
+ * isn't there has no stored choice (see notification-preferences.server.ts
+ * for the defaults Cadence writes).
+ */
+export type NotificationPreferences = Partial<
+  Record<NotificationCategory, Partial<Record<NotificationChannel, boolean>>>
+>;
+
+export type PreferenceWrite = {
+  userId: number;
+  preferences: NotificationPreferences;
+};
+
 export interface Notifications {
   trigger(notification: NotificationTrigger): Promise<void>;
+  /** Creates or updates the person at the vendor: name, email and avatar. */
+  syncUser(person: NotificationPerson): Promise<void>;
+  /** What the person has stored; `{}` when they have nothing stored yet. */
+  getPreferences(userId: number): Promise<NotificationPreferences>;
+  /** Replaces everything the person has stored with `preferences`. */
+  setPreferences(
+    userId: number,
+    preferences: NotificationPreferences
+  ): Promise<void>;
   /**
    * Archives every Notification a comment caused (those whose data carries
    * this `commentId`), so they leave the Notification Feed.
@@ -54,13 +79,32 @@ export interface Notifications {
   archiveForComment(commentId: number): Promise<void>;
 }
 
-/** Records every call; optionally fails every call to test resilience. */
-export function fakeNotifications(options: { failWith?: Error } = {}) {
+/**
+ * Records every trigger, archive, sync and preference write, and keeps
+ * preferences in memory (`preferences` seeds what people have stored).
+ * `failWith` makes every call fail, to test resilience.
+ */
+export function fakeNotifications(
+  options: {
+    failWith?: Error;
+    preferences?: Record<number, NotificationPreferences>;
+  } = {}
+) {
   const triggers: NotificationTrigger[] = [];
   const archivedCommentIds: number[] = [];
+  const syncs: NotificationPerson[] = [];
+  const preferenceWrites: PreferenceWrite[] = [];
+  const stored = new Map<number, NotificationPreferences>(
+    Object.entries(options.preferences ?? {}).map(([id, preferences]) => [
+      Number(id),
+      preferences,
+    ])
+  );
   return {
     triggers,
     archivedCommentIds,
+    syncs,
+    preferenceWrites,
     async trigger(notification: NotificationTrigger) {
       if (options.failWith) throw options.failWith;
       triggers.push(notification);
@@ -69,9 +113,24 @@ export function fakeNotifications(options: { failWith?: Error } = {}) {
       if (options.failWith) throw options.failWith;
       archivedCommentIds.push(commentId);
     },
+    async syncUser(person: NotificationPerson) {
+      if (options.failWith) throw options.failWith;
+      syncs.push(person);
+    },
+    async getPreferences(userId: number) {
+      if (options.failWith) throw options.failWith;
+      return structuredClone(stored.get(userId) ?? {});
+    },
+    async setPreferences(userId: number, preferences: NotificationPreferences) {
+      if (options.failWith) throw options.failWith;
+      preferenceWrites.push({ userId, preferences });
+      stored.set(userId, structuredClone(preferences));
+    },
   } satisfies Notifications & {
     triggers: NotificationTrigger[];
     archivedCommentIds: number[];
+    syncs: NotificationPerson[];
+    preferenceWrites: PreferenceWrite[];
   };
 }
 
@@ -89,6 +148,20 @@ export function noopNotifications(
     async archiveForComment(commentId) {
       log(
         `[notifications] archive for comment ${commentId}; Knock is not configured, so nothing was archived`
+      );
+    },
+    async syncUser(person) {
+      log(
+        `[notifications] sync user ${person.id}; Knock is not configured, so nothing was sent`
+      );
+    },
+    // Nothing is stored without Knock, so everyone has the defaults.
+    async getPreferences() {
+      return {};
+    },
+    async setPreferences(userId) {
+      log(
+        `[notifications] preferences for user ${userId}; Knock is not configured, so nothing was saved`
       );
     },
   };

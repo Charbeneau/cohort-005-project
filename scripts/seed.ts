@@ -14,6 +14,8 @@ import {
   QuestionType,
   TeamMemberRole,
 } from "../app/db/schema";
+import { defaultNotifications } from "../app/lib/notifications.server";
+import { syncAllUsers } from "../app/lib/users.server";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2822,6 +2824,12 @@ This course is still in draft while the cluster examples are rewritten against t
   const historyDays = Math.round(
     (Date.now() - Date.parse(oldestPurchase)) / 86_400_000
   );
+
+  // Knock keeps users and preferences by id across reseeds, so this only
+  // refreshes names and avatars and fills in missing default preferences.
+  // Without KNOCK_SECRET_API_KEY it goes to the no-op adapter, which logs.
+  const synced = await syncAllUsers(db, defaultNotifications());
+  console.log(`\n  Synced ${synced} users to Notifications`);
 
   console.log("\n✓ Seed complete!");
   console.log(

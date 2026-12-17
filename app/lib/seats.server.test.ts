@@ -240,7 +240,10 @@ describe("notifying the Team Admin of a claimed Seat", () => {
 
     await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
 
-    expect(notifications.triggers).toEqual([
+    // The claim is also an Enrollment, which notifies the Instructor.
+    expect(
+      notifications.triggers.filter((t) => t.kind === "seat-claimed")
+    ).toEqual([
       {
         kind: "seat-claimed",
         recipients: [
@@ -294,7 +297,10 @@ describe("notifying the Team Admin of a claimed Seat", () => {
 
     await claimSeat(db, codes[2], base.user.id, "", notifications, NOW);
 
-    expect(notifications.triggers[0]?.data.seatsLeft).toBe(1);
+    expect(
+      notifications.triggers.find((t) => t.kind === "seat-claimed")?.data
+        .seatsLeft
+    ).toBe(1);
   });
 
   it("still claims the Seat when sending the Notification fails", async () => {
@@ -313,5 +319,22 @@ describe("notifying the Team Admin of a claimed Seat", () => {
     );
 
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("claiming a Seat notifies the Instructor", () => {
+  it("tells the course's Instructor about the new Enrollment", async () => {
+    const notifications = fakeNotifications();
+    const { codes } = buyTeamLicence(1);
+
+    await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
+
+    expect(
+      notifications.triggers.find((t) => t.kind === "new-enrollment")
+    ).toMatchObject({
+      recipients: [{ id: base.instructor.id }],
+      actor: { id: base.user.id },
+      data: { courseTitle: "Test Course" },
+    });
   });
 });

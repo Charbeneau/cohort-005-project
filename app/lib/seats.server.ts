@@ -92,7 +92,13 @@ export async function claimSeat(
     .where(eq(coupons.id, seat.id))
     .run();
 
-  const enrollment = enrollStudent(db, userId, seat.courseId, now);
+  const enrollment = await enrollStudent(
+    db,
+    userId,
+    seat.courseId,
+    notifications,
+    now
+  );
 
   if (purchase) {
     await notifySeatClaimed(db, seat, purchase.userId, userId, notifications);

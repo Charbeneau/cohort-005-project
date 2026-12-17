@@ -75,6 +75,27 @@ function presentDiscussionReply(
   };
 }
 
+function presentNewEnrollment(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseId = id(data, "courseId");
+  const courseTitle = text(data, "courseTitle");
+  if (courseId === null || courseTitle === null) return null;
+
+  const student =
+    notification.actor?.name ?? text(data, "studentName") ?? "Someone";
+  return {
+    title: `${student} enrolled in ${courseTitle}`,
+    snippet: "A new Student on your course",
+    context: courseTitle,
+    icon: "enrollment",
+    avatar: avatarOf(notification),
+    href: `/instructor/${courseId}/students`,
+    unread: notification.readAt === null,
+  };
+}
+
 function presentDiscussionQuestion(
   notification: FeedNotification
 ): NotificationRow | null {
@@ -222,7 +243,7 @@ export function presentNotification(
     case "open-refund-request":
       return presentOpenRefundRequest(notification);
     case "new-enrollment":
-      return null;
+      return presentNewEnrollment(notification);
     case "discussion-question":
       return presentDiscussionQuestion(notification);
   }
