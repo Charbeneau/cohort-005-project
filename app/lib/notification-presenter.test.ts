@@ -82,6 +82,69 @@ describe("presenting a Discussion Reply Notification", () => {
   });
 });
 
+function seatClaimed(
+  overrides: Partial<FeedNotification> = {}
+): FeedNotification {
+  return {
+    id: "msg_2",
+    kind: "seat-claimed",
+    data: {
+      courseTitle: "Intro to TypeScript",
+      seatsLeft: 3,
+      url: "/team",
+    },
+    actor: { name: "Priya Shah", avatarUrl: "https://avatars.example/p.png" },
+    sentAt: "2026-10-06T12:00:00.000Z",
+    readAt: null,
+    seenAt: null,
+    ...overrides,
+  };
+}
+
+describe("presenting a Seat claimed Notification", () => {
+  it("says who claimed a Seat, on which course, and how many Seats are left", () => {
+    expect(presentNotification(seatClaimed())).toMatchObject({
+      title: "Priya Shah claimed a Seat",
+      snippet: "3 Seats left",
+      context: "Intro to TypeScript",
+    });
+  });
+
+  it("says when one Seat, or none, is left", () => {
+    expect(
+      presentNotification(
+        seatClaimed({ data: { courseTitle: "X", seatsLeft: 1, url: "/team" } })
+      )?.snippet
+    ).toBe("1 Seat left");
+    expect(
+      presentNotification(
+        seatClaimed({ data: { courseTitle: "X", seatsLeft: 0, url: "/team" } })
+      )?.snippet
+    ).toBe("No Seats left");
+  });
+
+  it("carries the Team icon and the claimer's avatar", () => {
+    const row = presentNotification(seatClaimed());
+
+    expect(row?.icon).toBe("team");
+    expect(row?.avatar).toEqual({
+      type: "actor",
+      name: "Priya Shah",
+      avatarUrl: "https://avatars.example/p.png",
+    });
+  });
+
+  it("links to the Team page", () => {
+    expect(presentNotification(seatClaimed())?.href).toBe("/team");
+  });
+
+  it("shows nothing when it's missing the Seats left", () => {
+    expect(
+      presentNotification(seatClaimed({ data: { courseTitle: "X" } }))
+    ).toBeNull();
+  });
+});
+
 describe("presenting a Notification of an unknown kind", () => {
   it("shows nothing rather than a broken row", () => {
     expect(
