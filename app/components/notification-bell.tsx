@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Popover } from "radix-ui";
-import { Bell } from "lucide-react";
+import { Bell, Settings } from "lucide-react";
 import { NotificationRow } from "~/components/notification-row";
 import { useNotificationFeed } from "~/components/use-notification-feed";
 import {
@@ -118,19 +118,30 @@ export function NotificationBell({
           <div className="flex items-center gap-2 border-b bg-muted/60 px-4 py-3">
             <Bell className="size-4" />
             <span className="font-semibold">Notifications</span>
-            {state.unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={() =>
-                  feed
-                    .markAllRead()
-                    .catch(reportFailure("mark all Notifications read"))
-                }
-                className="ml-auto text-xs font-medium text-primary hover:underline"
+            <div className="ml-auto flex items-center gap-3">
+              {state.unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    feed
+                      .markAllRead()
+                      .catch(reportFailure("mark all Notifications read"))
+                  }
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Mark all as read
+                </button>
+              )}
+              <Link
+                to="/settings#notifications"
+                onClick={() => setOpen(false)}
+                aria-label="Notification settings"
+                title="Notification settings"
+                className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                Mark all as read
-              </button>
-            )}
+                <Settings className="size-4" />
+              </Link>
+            </div>
           </div>
           <ul className="flex-1 overflow-y-auto">
             {rows.map(({ notification, row }) => (

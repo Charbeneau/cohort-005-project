@@ -19,11 +19,59 @@ import { formatPrice } from "~/lib/utils";
 import { listRefundRequestsForBuyer } from "~/lib/refunds.server";
 import { defaultNotifications } from "~/lib/notifications.server";
 import { updateProfile } from "~/lib/users.server";
+import {
+  changeNotificationPreference,
+  getNotificationPreferences,
+} from "~/lib/notification-preferences.server";
+import { visibleNotificationCategories } from "~/lib/notification-switches.server";
+import {
+  NOTIFICATION_CATEGORIES,
+  type NotificationCategory,
+} from "~/lib/notification-catalogue";
+import { Switch } from "~/components/ui/switch";
 
-const settingsSchema = z.object({
-  name: z.string().trim().min(1, "Name cannot be empty."),
-  bio: z.string().trim().optional(),
-});
+const settingsSchema = z.discriminatedUnion("intent", [
+  z.object({
+    intent: z.literal("update-profile"),
+    name: z.string().trim().min(1, "Name cannot be empty."),
+    bio: z.string().trim().optional(),
+  }),
+  z.object({
+    intent: z.literal("change-notification-preference"),
+    category: z.enum(NOTIFICATION_CATEGORIES),
+    enabled: z.enum(["on", "off"]).transform((value) => value === "on"),
+  }),
+]);
+
+const SWITCH_LABELS: Record<
+  NotificationCategory,
+  { label: string; description: string }
+> = {
+  "refund-request-updates": {
+    label: "Refund Request updates",
+    description: "When a Refund Request you raised is received or decided.",
+  },
+  "open-refund-requests": {
+    label: "Open Refund Requests",
+    description: "When someone raises a Refund Request for you to decide.",
+  },
+  "seat-claims": {
+    label: "Seat claims",
+    description: "When someone claims a Seat on your Team Licence.",
+  },
+  enrollments: {
+    label: "Enrollments",
+    description: "When a Student enrolls in a course you teach.",
+  },
+  "discussion-questions": {
+    label: "Discussion Questions",
+    description: "When a Student asks a Discussion Question on your course.",
+  },
+  "discussion-replies": {
+    label: "Discussion Replies",
+    description: "When someone replies to your Discussion Question.",
+  },
+};
 
 export function meta() {
   return [
@@ -53,6 +101,23 @@ export async function loader({ request }: Route.LoaderArgs) {
 
   const refundRequests = listRefundRequestsForBuyer(db, currentUserId);
 
+  // If the preferences can't be read, the card says so instead of showing
+  // switches that might be wrong.
+  const preferences = await getNotificationPreferences(
+    defaultNotifications(),
+    currentUserId
+  ).catch((error: unknown) => {
+    console.error("[notifications] could not read preferences", error);
+    return null;
+  });
+  const notificationSwitches = preferences
+    ? visibleNotificationCategories(db, currentUserId).map((category) => ({
+        category,
+        ...SWITCH_LABELS[category],
+        enabled: preferences[category].feed,
+      }))
+    : null;
+
   return {
     user: {
       id: currentUser.id,
@@ -62,6 +127,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       role: currentUser.role,
     },
     refundRequests,
+    notificationSwitches,
   };
 }
 
@@ -88,6 +154,29 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ errors: parsed.errors }, { status: 400 });
   }
 
+  if (parsed.data.intent === "change-notification-preference") {
+    const { category, enabled } = parsed.data;
+    if (!visibleNotificationCategories(db, currentUser.id).includes(category)) {
+      throw data("You don't receive these Notifications.", { status: 403 });
+    }
+    try {
+      await changeNotificationPreference(
+        defaultNotifications(),
+        currentUser.id,
+        category,
+        "feed",
+        enabled
+      );
+    } catch (error) {
+      console.error("[notifications] could not save a preference", error);
+      return data(
+        { preferenceError: "Couldn't save that change. Please try again." },
+        { status: 502 }
+      );
+    }
+    return { preferenceSaved: true };
+  }
+
   const { name, bio } = parsed.data;
 
   await updateProfile(
@@ -101,7 +190,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, refundRequests } = loaderData;
+  const { user, refundRequests, notificationSwitches } = loaderData;
   const openCount = refundRequests.filter(
     (refundRequest) => refundRequest.status === RefundStatus.Open
   ).length;
@@ -142,6 +231,7 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardHeader>
         <CardContent>
           <fetcher.Form method="post" className="space-y-4">
+            <input type="hidden" name="intent" value="update-profile" />
             <div className="space-y-2">
               <Label htmlFor="name">Name</Label>
               <Input
@@ -188,6 +278,30 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
               {fetcher.state !== "idle" ? "Saving..." : "Save Changes"}
             </Button>
           </fetcher.Form>
+        </CardContent>
+      </Card>
+
+      <Card id="notifications" className="mt-8 max-w-md scroll-mt-6">
+        <CardHeader>
+          <h2 className="text-lg font-semibold">Notifications</h2>
+          <p className="text-sm text-muted-foreground">
+            Choose what shows up in your Notification Feed.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {notificationSwitches ? (
+            notificationSwitches.map((notificationSwitch) => (
+              <NotificationSwitch
+                key={notificationSwitch.category}
+                {...notificationSwitch}
+              />
+            ))
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Your Notification settings can't be loaded right now. Please try
+              again later.
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -238,6 +352,61 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           </CardContent>
         </Card>
       )}
+    </div>
+  );
+}
+
+/**
+ * One category's switch. Saves as soon as it's flipped and shows the new
+ * state straight away; a failed save shows a toast and the switch falls back
+ * to the stored state.
+ */
+function NotificationSwitch({
+  category,
+  label,
+  description,
+  enabled,
+}: {
+  category: NotificationCategory;
+  label: string;
+  description: string;
+  enabled: boolean;
+}) {
+  const fetcher = useFetcher<typeof action>();
+  const pending = fetcher.formData?.get("enabled");
+  const checked = typeof pending === "string" ? pending === "on" : enabled;
+  const id = `notification-switch-${category}`;
+
+  useEffect(() => {
+    if (
+      fetcher.state === "idle" &&
+      fetcher.data &&
+      "preferenceError" in fetcher.data
+    ) {
+      toast.error(fetcher.data.preferenceError);
+    }
+  }, [fetcher.state, fetcher.data]);
+
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="space-y-1">
+        <Label htmlFor={id}>{label}</Label>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      <Switch
+        id={id}
+        checked={checked}
+        onCheckedChange={(next) =>
+          fetcher.submit(
+            {
+              intent: "change-notification-preference",
+              category,
+              enabled: next ? "on" : "off",
+            },
+            { method: "post" }
+          )
+        }
+      />
     </div>
   );
 }
