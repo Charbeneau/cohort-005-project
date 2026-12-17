@@ -75,6 +75,30 @@ function presentDiscussionReply(
   };
 }
 
+function seatsLeftText(seatsLeft: number): string {
+  if (seatsLeft === 0) return "No Seats left";
+  return seatsLeft === 1 ? "1 Seat left" : `${seatsLeft} Seats left`;
+}
+
+function presentSeatClaimed(
+  notification: FeedNotification
+): NotificationRow | null {
+  const { data } = notification;
+  const courseTitle = text(data, "courseTitle");
+  const seatsLeft = id(data, "seatsLeft");
+  if (courseTitle === null || seatsLeft === null) return null;
+
+  return {
+    title: `${notification.actor?.name ?? "Someone"} claimed a Seat`,
+    snippet: seatsLeftText(seatsLeft),
+    context: courseTitle,
+    icon: "team",
+    avatar: avatarOf(notification),
+    href: "/team",
+    unread: notification.readAt === null,
+  };
+}
+
 // ─── Refund Requests ───
 
 function presentRefundRequestConfirmed(
@@ -157,6 +181,8 @@ export function presentNotification(
   switch (notification.kind) {
     case "discussion-reply":
       return presentDiscussionReply(notification);
+    case "seat-claimed":
+      return presentSeatClaimed(notification);
     case "refund-request-confirmed":
       return presentRefundRequestConfirmed(notification);
     case "refund-request-approved":
@@ -165,7 +191,6 @@ export function presentNotification(
       return presentRefundRequestDecided(notification, "declined");
     case "open-refund-request":
       return presentOpenRefundRequest(notification);
-    case "seat-claimed":
     case "new-enrollment":
     case "discussion-question":
       return null;
