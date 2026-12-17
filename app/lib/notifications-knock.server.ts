@@ -1,6 +1,9 @@
-import Knock, { signUserToken } from "@knocklabs/node";
+import Knock, { NotFoundError, signUserToken } from "@knocklabs/node";
+import type { PreferenceSet } from "@knocklabs/node/resources/recipients/preferences";
+import { NOTIFICATION_CATEGORIES } from "~/lib/notification-catalogue";
 import type {
   NotificationPerson,
+  NotificationPreferences,
   Notifications,
 } from "~/lib/notifications.server";
 
@@ -48,6 +51,46 @@ export async function signKnockUserToken(
   });
 }
 
+// Preferences: each Cadence category is a Knock workflow category with the
+// same key (set on each workflow in the dashboard, then committed), and the
+// `feed` channel is Knock's `in_app_feed` channel type. Everything lives in
+// the person's "default" preference set.
+const PREFERENCE_SET = "default";
+
+type KnockCategories = NonNullable<PreferenceSet["categories"]>;
+
+function feedSettingOf(value: KnockCategories[string] | undefined) {
+  if (typeof value === "boolean") return value;
+  const feed = value?.channel_types?.in_app_feed;
+  return typeof feed === "boolean" ? feed : undefined;
+}
+
+function fromKnockPreferences(
+  categories: KnockCategories | null | undefined
+): NotificationPreferences {
+  const preferences: NotificationPreferences = {};
+  for (const category of NOTIFICATION_CATEGORIES) {
+    const feed = feedSettingOf(categories?.[category]);
+    if (feed !== undefined) preferences[category] = { feed };
+  }
+  return preferences;
+}
+
+// Kept in the per-channel object form so an email channel can slot in later.
+function toKnockCategories(preferences: NotificationPreferences) {
+  const categories: Record<
+    string,
+    { channel_types: { in_app_feed: boolean } }
+  > = {};
+  for (const category of NOTIFICATION_CATEGORIES) {
+    const feed = preferences[category]?.feed;
+    if (feed !== undefined) {
+      categories[category] = { channel_types: { in_app_feed: feed } };
+    }
+  }
+  return categories;
+}
+
 export function knockNotifications(secretApiKey: string): Notifications {
   const knock = new Knock({
     apiKey: secretApiKey,
@@ -68,6 +111,32 @@ export function knockNotifications(secretApiKey: string): Notifications {
         // up a random key per call.
         { idempotencyKey: notification.idempotencyKey }
       );
+    },
+
+    // users.update is Knock's identify (an upsert). Role is never sent.
+    async syncUser(person) {
+      const { id, ...properties } = toKnockUser(person);
+      await knock.users.update(id, properties);
+    },
+
+    async getPreferences(userId) {
+      try {
+        const set = await knock.users.getPreferences(
+          knockUserId(userId),
+          PREFERENCE_SET
+        );
+        return fromKnockPreferences(set.categories);
+      } catch (error) {
+        if (error instanceof NotFoundError) return {};
+        throw error;
+      }
+    },
+
+    // Knock replaces the whole set; callers merge before writing.
+    async setPreferences(userId, preferences) {
+      await knock.users.setPreferences(knockUserId(userId), PREFERENCE_SET, {
+        categories: toKnockCategories(preferences),
+      });
     },
   };
 }

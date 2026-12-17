@@ -4,6 +4,7 @@ import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 import { RefundStatus, UserRole } from "~/db/schema";
 import { claimSeat } from "./seats.server";
+import { fakeNotifications } from "./notifications.server";
 
 type TestDb = ReturnType<typeof createTestDb>;
 
@@ -12,11 +13,13 @@ const NOW = new Date(2026, 9, 6, 12, 0, 0);
 let db: TestDb;
 let base: ReturnType<typeof seedBaseData>;
 let teamAdmin: typeof schema.users.$inferSelect;
+let notifications: ReturnType<typeof fakeNotifications>;
 
 beforeEach(() => {
   db = createTestDb();
   base = seedBaseData(db);
   teamAdmin = addPerson("Tess");
+  notifications = fakeNotifications();
 });
 
 function addPerson(name: string) {
@@ -61,10 +64,17 @@ function buyTeamLicence(seats: number, country: string | null = null) {
 }
 
 describe("claiming a Seat", () => {
-  it("enrolls the person and marks the Seat claimed by them", () => {
+  it("enrolls the person and marks the Seat claimed by them", async () => {
     const { codes } = buyTeamLicence(2);
 
-    const result = claimSeat(db, codes[0], base.user.id, "", NOW);
+    const result = await claimSeat(
+      db,
+      codes[0],
+      base.user.id,
+      "",
+      notifications,
+      NOW
+    );
 
     expect(result).toMatchObject({
       ok: true,
@@ -85,47 +95,67 @@ describe("claiming a Seat", () => {
     });
   });
 
-  it("enrolls a Lapsed Student again", () => {
+  it("enrolls a Lapsed Student again", async () => {
     const { codes } = buyTeamLicence(2);
-    const first = claimSeat(db, codes[0], base.user.id, "", NOW);
+    const first = await claimSeat(
+      db,
+      codes[0],
+      base.user.id,
+      "",
+      notifications,
+      NOW
+    );
     if (!first.ok) throw new Error("first claim should succeed");
     // A refund takes the Enrollment away: Lapsed.
     db.delete(schema.enrollments)
       .where(eq(schema.enrollments.id, first.enrollment.id))
       .run();
 
-    const again = claimSeat(db, codes[1], base.user.id, "", NOW);
+    const again = await claimSeat(
+      db,
+      codes[1],
+      base.user.id,
+      "",
+      notifications,
+      NOW
+    );
 
     expect(again.ok).toBe(true);
   });
 
-  it("allows a claim from the buyer's country", () => {
+  it("allows a claim from the buyer's country", async () => {
     const { codes } = buyTeamLicence(1, "IN");
 
-    expect(claimSeat(db, codes[0], base.user.id, "IN", NOW).ok).toBe(true);
+    expect(
+      (await claimSeat(db, codes[0], base.user.id, "IN", notifications, NOW)).ok
+    ).toBe(true);
   });
 });
 
 describe("refusing to claim a Seat", () => {
-  it("refuses a code that doesn't exist", () => {
-    expect(claimSeat(db, "NOPE", base.user.id, "", NOW)).toEqual({
+  it("refuses a code that doesn't exist", async () => {
+    expect(
+      await claimSeat(db, "NOPE", base.user.id, "", notifications, NOW)
+    ).toEqual({
       ok: false,
       error: "Coupon not found",
     });
   });
 
-  it("refuses a Seat someone has already claimed", () => {
+  it("refuses a Seat someone has already claimed", async () => {
     const { codes } = buyTeamLicence(1);
     const other = addPerson("Olly");
-    claimSeat(db, codes[0], other.id, "", NOW);
+    await claimSeat(db, codes[0], other.id, "", notifications, NOW);
 
-    expect(claimSeat(db, codes[0], base.user.id, "", NOW)).toEqual({
+    expect(
+      await claimSeat(db, codes[0], base.user.id, "", notifications, NOW)
+    ).toEqual({
       ok: false,
       error: "Coupon has already been redeemed",
     });
   });
 
-  it("refuses a Seat on hold while its Team Licence has an Open Refund Request", () => {
+  it("refuses a Seat on hold while its Team Licence has an Open Refund Request", async () => {
     const { purchase, codes } = buyTeamLicence(1);
     db.insert(schema.refunds)
       .values({
@@ -135,46 +165,80 @@ describe("refusing to claim a Seat", () => {
       })
       .run();
 
-    expect(claimSeat(db, codes[0], base.user.id, "", NOW)).toEqual({
+    expect(
+      await claimSeat(db, codes[0], base.user.id, "", notifications, NOW)
+    ).toEqual({
       ok: false,
       error:
         "This seat can't be claimed right now. Ask the person who shared it with you.",
     });
   });
 
-  it("refuses a refunded Seat", () => {
+  it("refuses a refunded Seat", async () => {
     const { codes } = buyTeamLicence(1);
     db.update(schema.coupons)
       .set({ refundedAt: NOW.toISOString() })
       .where(eq(schema.coupons.code, codes[0]))
       .run();
 
-    expect(claimSeat(db, codes[0], base.user.id, "", NOW)).toEqual({
+    expect(
+      await claimSeat(db, codes[0], base.user.id, "", notifications, NOW)
+    ).toEqual({
       ok: false,
       error:
         "This seat is no longer available. Ask the person who shared it with you.",
     });
   });
 
-  it("refuses someone already enrolled on the course, leaving the Seat unclaimed", () => {
+  it("refuses someone already enrolled on the course, leaving the Seat unclaimed", async () => {
     const { codes } = buyTeamLicence(2);
-    claimSeat(db, codes[0], base.user.id, "", NOW);
+    await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
 
-    expect(claimSeat(db, codes[1], base.user.id, "", NOW)).toEqual({
+    expect(
+      await claimSeat(db, codes[1], base.user.id, "", notifications, NOW)
+    ).toEqual({
       ok: false,
       error: "You are already enrolled in this course",
     });
     const other = addPerson("Olly");
-    expect(claimSeat(db, codes[1], other.id, "", NOW).ok).toBe(true);
+    expect(
+      (await claimSeat(db, codes[1], other.id, "", notifications, NOW)).ok
+    ).toBe(true);
   });
 
-  it("refuses a claim from a different country from the buyer's", () => {
+  it("refuses a claim from a different country from the buyer's", async () => {
     const { codes } = buyTeamLicence(1, "IN");
 
-    expect(claimSeat(db, codes[0], base.user.id, "US", NOW)).toEqual({
+    expect(
+      await claimSeat(db, codes[0], base.user.id, "US", notifications, NOW)
+    ).toEqual({
       ok: false,
       error:
         "This coupon can only be redeemed from the same country as the purchaser",
     });
+  });
+});
+
+describe("claiming a Seat notifies the Instructor", () => {
+  it("tells the course's Instructor about the new Enrollment", async () => {
+    const { codes } = buyTeamLicence(1);
+
+    await claimSeat(db, codes[0], base.user.id, "", notifications, NOW);
+
+    expect(
+      notifications.triggers.find((t) => t.kind === "new-enrollment")
+    ).toMatchObject({
+      recipients: [{ id: base.instructor.id }],
+      actor: { id: base.user.id },
+      data: { courseTitle: "Test Course" },
+    });
+  });
+
+  it("tells nobody about a refused claim", async () => {
+    const { codes } = buyTeamLicence(1, "IN");
+
+    await claimSeat(db, codes[0], base.user.id, "US", notifications, NOW);
+
+    expect(notifications.triggers).toEqual([]);
   });
 });

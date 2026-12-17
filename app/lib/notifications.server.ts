@@ -1,4 +1,6 @@
 import type {
+  NotificationCategory,
+  NotificationChannel,
   NotificationData,
   NotificationKind,
 } from "~/lib/notification-catalogue";
@@ -45,20 +47,79 @@ export type NotificationTrigger = {
   idempotencyKey: string;
 };
 
+/**
+ * A person's stored choices, category × channel. A category or channel that
+ * isn't there has no stored choice (see notification-preferences.server.ts
+ * for the defaults Cadence writes).
+ */
+export type NotificationPreferences = Partial<
+  Record<NotificationCategory, Partial<Record<NotificationChannel, boolean>>>
+>;
+
+export type PreferenceWrite = {
+  userId: number;
+  preferences: NotificationPreferences;
+};
+
 export interface Notifications {
   trigger(notification: NotificationTrigger): Promise<void>;
+  /** Creates or updates the person at the vendor: name, email and avatar. */
+  syncUser(person: NotificationPerson): Promise<void>;
+  /** What the person has stored; `{}` when they have nothing stored yet. */
+  getPreferences(userId: number): Promise<NotificationPreferences>;
+  /** Replaces everything the person has stored with `preferences`. */
+  setPreferences(
+    userId: number,
+    preferences: NotificationPreferences
+  ): Promise<void>;
 }
 
-/** Records every trigger; optionally fails every call to test resilience. */
-export function fakeNotifications(options: { failWith?: Error } = {}) {
+/**
+ * Records every trigger, sync and preference write, and keeps preferences in
+ * memory (`preferences` seeds what people have stored). `failWith` makes
+ * every call fail, to test resilience.
+ */
+export function fakeNotifications(
+  options: {
+    failWith?: Error;
+    preferences?: Record<number, NotificationPreferences>;
+  } = {}
+) {
   const triggers: NotificationTrigger[] = [];
+  const syncs: NotificationPerson[] = [];
+  const preferenceWrites: PreferenceWrite[] = [];
+  const stored = new Map<number, NotificationPreferences>(
+    Object.entries(options.preferences ?? {}).map(([id, preferences]) => [
+      Number(id),
+      preferences,
+    ])
+  );
   return {
     triggers,
+    syncs,
+    preferenceWrites,
     async trigger(notification: NotificationTrigger) {
       if (options.failWith) throw options.failWith;
       triggers.push(notification);
     },
-  } satisfies Notifications & { triggers: NotificationTrigger[] };
+    async syncUser(person: NotificationPerson) {
+      if (options.failWith) throw options.failWith;
+      syncs.push(person);
+    },
+    async getPreferences(userId: number) {
+      if (options.failWith) throw options.failWith;
+      return structuredClone(stored.get(userId) ?? {});
+    },
+    async setPreferences(userId: number, preferences: NotificationPreferences) {
+      if (options.failWith) throw options.failWith;
+      preferenceWrites.push({ userId, preferences });
+      stored.set(userId, structuredClone(preferences));
+    },
+  } satisfies Notifications & {
+    triggers: NotificationTrigger[];
+    syncs: NotificationPerson[];
+    preferenceWrites: PreferenceWrite[];
+  };
 }
 
 /** Logs instead of sending, for running the app without Knock keys. */
@@ -70,6 +131,20 @@ export function noopNotifications(
       const to = notification.recipients.map((r) => r.id).join(", ");
       log(
         `[notifications] ${notification.kind} → users ${to} (${notification.idempotencyKey}); Knock is not configured, so nothing was sent`
+      );
+    },
+    async syncUser(person) {
+      log(
+        `[notifications] sync user ${person.id}; Knock is not configured, so nothing was sent`
+      );
+    },
+    // Nothing is stored without Knock, so everyone has the defaults.
+    async getPreferences() {
+      return {};
+    },
+    async setPreferences(userId) {
+      log(
+        `[notifications] preferences for user ${userId}; Knock is not configured, so nothing was saved`
       );
     },
   };

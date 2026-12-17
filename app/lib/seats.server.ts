@@ -4,6 +4,7 @@ import * as schema from "~/db/schema";
 import { coupons, enrollments, purchases } from "~/db/schema";
 import { enrollStudent } from "~/lib/enrollments.server";
 import { getSeatAvailability } from "~/lib/refunds.server";
+import type { Notifications } from "~/lib/notifications.server";
 
 // ─── Seats ───
 // Claiming a Seat on a Team Licence by its code. A successful claim marks the
@@ -27,13 +28,14 @@ export type ClaimSeatResult =
  * Claims the Seat with this code for `userId`. Refusals come back as
  * `{ ok: false, error }` with a user-facing message.
  */
-export function claimSeat(
+export async function claimSeat(
   db: Db,
   code: string,
   userId: number,
   userCountry: string,
+  notifications: Notifications,
   now: Date
-): ClaimSeatResult {
+): Promise<ClaimSeatResult> {
   const seat = db.select().from(coupons).where(eq(coupons.code, code)).get();
   if (!seat) {
     return { ok: false, error: "Coupon not found" };
@@ -84,7 +86,13 @@ export function claimSeat(
     .where(eq(coupons.id, seat.id))
     .run();
 
-  const enrollment = enrollStudent(db, userId, seat.courseId, now);
+  const enrollment = await enrollStudent(
+    db,
+    userId,
+    seat.courseId,
+    notifications,
+    now
+  );
 
   return { ok: true, enrollment };
 }
