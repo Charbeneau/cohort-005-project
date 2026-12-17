@@ -2,7 +2,12 @@ import type {
   NotificationData,
   NotificationKind,
 } from "~/lib/notification-catalogue";
-import { knockNotifications } from "~/lib/notifications-knock.server";
+import type { NotificationFeedConnection } from "~/lib/notification-feed";
+import {
+  knockNotifications,
+  knockUserId,
+  signKnockUserToken,
+} from "~/lib/notifications-knock.server";
 import { loadKnockEnv } from "~/lib/knock-env.server";
 
 export type {
@@ -80,6 +85,29 @@ export function defaultNotifications(): Notifications {
     ? knockNotifications(env.secretApiKey)
     : noopNotifications();
   return cached;
+}
+
+/**
+ * What the browser needs to open this person's Notification Feed, or null
+ * when Knock isn't configured (the feed then shows its empty state). Call it
+ * only for the session user: the token it signs reads that user's feed.
+ */
+export async function getNotificationFeedConnection(
+  userId: number
+): Promise<NotificationFeedConnection | null> {
+  const env = loadKnockEnv();
+  if (!env.publicApiKey || !env.signingKey || !env.feedChannelId) return null;
+  try {
+    return {
+      userId: knockUserId(userId),
+      userToken: await signKnockUserToken(userId, env.signingKey),
+      publicApiKey: env.publicApiKey,
+      feedChannelId: env.feedChannelId,
+    };
+  } catch (error) {
+    console.error("[notifications] could not sign the feed token", error);
+    return null;
+  }
 }
 
 /**

@@ -1,4 +1,4 @@
-import Knock from "@knocklabs/node";
+import Knock, { signUserToken } from "@knocklabs/node";
 import type {
   NotificationPerson,
   Notifications,
@@ -28,6 +28,24 @@ function toKnockUser(person: NotificationPerson) {
     email: person.email,
     avatar: person.avatarUrl,
   };
+}
+
+// The layout signs a fresh token on every page load; the browser swaps it in
+// shortly before the old one expires. Twelve hours covers a long idle tab.
+const USER_TOKEN_LIFETIME_SECONDS = 12 * 60 * 60;
+
+/**
+ * Signs an RS256 user token for one person (enhanced security), so the
+ * browser can read that person's Notification Feed and no one else's.
+ */
+export async function signKnockUserToken(
+  userId: number,
+  signingKey: string
+): Promise<string> {
+  return signUserToken(knockUserId(userId), {
+    signingKey,
+    expiresInSeconds: USER_TOKEN_LIFETIME_SECONDS,
+  });
 }
 
 export function knockNotifications(secretApiKey: string): Notifications {
