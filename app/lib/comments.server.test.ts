@@ -226,7 +226,14 @@ describe("deleting a comment", () => {
       NOW
     );
 
-    const deleted = deleteComment(db, question.id, base.user.id, false, LATER);
+    const deleted = await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      LATER
+    );
 
     expect(deleted).toMatchObject({
       id: question.id,
@@ -246,11 +253,12 @@ describe("deleting a comment", () => {
       NOW
     );
 
-    const deleted = deleteComment(
+    const deleted = await deleteComment(
       db,
       question.id,
       base.instructor.id,
       true,
+      notifications,
       LATER
     );
 
@@ -268,9 +276,16 @@ describe("deleting a comment", () => {
       NOW
     );
 
-    expect(() =>
-      deleteComment(db, question.id, base.instructor.id, false, LATER)
-    ).toThrow("You can only delete your own comments");
+    await expect(
+      deleteComment(
+        db,
+        question.id,
+        base.instructor.id,
+        false,
+        notifications,
+        LATER
+      )
+    ).rejects.toThrow("You can only delete your own comments");
   });
 
   it("leaves an already deleted comment's deletion time alone", async () => {
@@ -283,9 +298,23 @@ describe("deleting a comment", () => {
       notifications,
       NOW
     );
-    deleteComment(db, question.id, base.user.id, false, NOW);
+    await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      NOW
+    );
 
-    const again = deleteComment(db, question.id, base.user.id, false, LATER);
+    const again = await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      LATER
+    );
 
     expect(again.deletedAt).toBe(NOW.toISOString());
   });
@@ -310,7 +339,14 @@ describe("deleting a comment", () => {
       NOW
     );
 
-    deleteComment(db, question.id, base.user.id, false, LATER);
+    await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      LATER
+    );
 
     expect(() =>
       updateComment(db, reply.id, base.instructor.id, "Hello again", LATER)
@@ -318,9 +354,151 @@ describe("deleting a comment", () => {
   });
 
   it("refuses to delete a comment that doesn't exist", async () => {
-    expect(() => deleteComment(db, 9999, base.user.id, true, LATER)).toThrow(
-      "Comment not found"
+    await expect(
+      deleteComment(db, 9999, base.user.id, true, notifications, LATER)
+    ).rejects.toThrow("Comment not found");
+  });
+});
+
+describe("taking a deleted comment's Notification out of the feed", () => {
+  const LATER = new Date(2026, 9, 7, 9, 0, 0);
+
+  async function askAndAnswer() {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "How do I start?",
+      notifications,
+      NOW
     );
+    const reply = await createComment(
+      db,
+      base.instructor.id,
+      lessonId,
+      question.id,
+      "Run the setup script first.",
+      notifications,
+      NOW
+    );
+    return { question, reply };
+  }
+
+  it("deleting a Discussion Question archives its Notification", async () => {
+    const { question } = await askAndAnswer();
+
+    await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      LATER
+    );
+
+    expect(notifications.archivedCommentIds).toContain(question.id);
+  });
+
+  it("deleting a Discussion Reply archives that reply's Notification", async () => {
+    const { reply } = await askAndAnswer();
+
+    await deleteComment(
+      db,
+      reply.id,
+      base.instructor.id,
+      false,
+      notifications,
+      LATER
+    );
+
+    expect(notifications.archivedCommentIds).toEqual([reply.id]);
+  });
+
+  it("deleting a Discussion Question leaves the Discussion Reply Notifications under it", async () => {
+    const { question, reply } = await askAndAnswer();
+
+    await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      LATER
+    );
+
+    expect(notifications.archivedCommentIds).toEqual([question.id]);
+    expect(notifications.archivedCommentIds).not.toContain(reply.id);
+  });
+
+  it("deleting an already deleted comment archives nothing again", async () => {
+    const { question } = await askAndAnswer();
+    await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      NOW
+    );
+
+    await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      notifications,
+      LATER
+    );
+
+    expect(notifications.archivedCommentIds).toEqual([question.id]);
+  });
+
+  it("a refused deletion archives nothing", async () => {
+    const { question } = await askAndAnswer();
+
+    await expect(
+      deleteComment(
+        db,
+        question.id,
+        base.instructor.id,
+        false,
+        notifications,
+        LATER
+      )
+    ).rejects.toThrow();
+
+    expect(notifications.archivedCommentIds).toEqual([]);
+  });
+
+  it("still deletes the comment when archiving fails", async () => {
+    const { question } = await askAndAnswer();
+    const knockIsDown = fakeNotifications({
+      failWith: new Error("Knock is down"),
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const deleted = await deleteComment(
+      db,
+      question.id,
+      base.user.id,
+      false,
+      knockIsDown,
+      LATER
+    );
+
+    expect(deleted.deletedAt).toBe(LATER.toISOString());
+  });
+
+  it("editing a comment changes and archives no Notification", async () => {
+    const { question, reply } = await askAndAnswer();
+    const sentBefore = structuredClone(notifications.triggers);
+
+    updateComment(db, question.id, base.user.id, "How do I begin?", LATER);
+    updateComment(db, reply.id, base.instructor.id, "Run setup.", LATER);
+
+    expect(notifications.triggers).toEqual(sentBefore);
+    expect(notifications.archivedCommentIds).toEqual([]);
   });
 });
 
@@ -336,6 +514,10 @@ describe("notifying on a Discussion Reply", () => {
       })
       .returning()
       .get();
+  }
+
+  function replyTriggers() {
+    return notifications.triggers.filter((t) => t.kind === "discussion-reply");
   }
 
   it("a reply by someone else notifies the Discussion Question's author", async () => {
@@ -360,7 +542,7 @@ describe("notifying on a Discussion Reply", () => {
       NOW
     );
 
-    expect(notifications.triggers).toEqual([
+    expect(replyTriggers()).toEqual([
       {
         kind: "discussion-reply",
         recipients: [
@@ -413,7 +595,7 @@ describe("notifying on a Discussion Reply", () => {
       NOW
     );
 
-    expect(notifications.triggers).toEqual([]);
+    expect(replyTriggers()).toEqual([]);
   });
 
   it("still posts the reply when sending the Notification fails", async () => {
@@ -485,5 +667,98 @@ describe("notifying on a Discussion Reply", () => {
     expect(
       notifications.triggers.filter((t) => t.kind === "discussion-reply")
     ).toEqual([]);
+  });
+});
+
+describe("notifying on a Discussion Question", () => {
+  function addPlatformAdmin() {
+    return db
+      .insert(schema.users)
+      .values({
+        name: "Alex Rivera",
+        email: "alex@example.com",
+        role: schema.UserRole.Admin,
+        avatarUrl: null,
+      })
+      .returning()
+      .get();
+  }
+
+  it("a new Discussion Question notifies the course's Instructor", async () => {
+    const question = await createComment(
+      db,
+      base.user.id,
+      lessonId,
+      null,
+      "  How do I\n start?  ",
+      notifications,
+      NOW
+    );
+
+    expect(notifications.triggers).toEqual([
+      {
+        kind: "discussion-question",
+        recipients: [
+          {
+            id: base.instructor.id,
+            name: "Test Instructor",
+            email: "instructor@example.com",
+            avatarUrl: null,
+          },
+        ],
+        actor: {
+          id: base.user.id,
+          name: "Test User",
+          email: "test@example.com",
+          avatarUrl: null,
+        },
+        data: {
+          commentId: question.id,
+          lessonId,
+          lessonTitle: "Getting started",
+          courseSlug: "test-course",
+          courseTitle: "Test Course",
+          snippet: "How do I start?",
+          url: `/courses/test-course/lessons/${lessonId}#comment-${question.id}`,
+        },
+        idempotencyKey: `discussion-question:${question.id}`,
+      },
+    ]);
+  });
+
+  it("the Instructor's own top-level comment notifies nobody", async () => {
+    await createComment(
+      db,
+      base.instructor.id,
+      lessonId,
+      null,
+      "Welcome to the course!",
+      notifications,
+      NOW
+    );
+
+    expect(notifications.triggers).toEqual([]);
+  });
+
+  it("a Platform Admin's Discussion Question notifies the Instructor", async () => {
+    const admin = addPlatformAdmin();
+
+    await createComment(
+      db,
+      admin.id,
+      lessonId,
+      null,
+      "Is this lesson up to date?",
+      notifications,
+      NOW
+    );
+
+    expect(notifications.triggers).toMatchObject([
+      {
+        kind: "discussion-question",
+        recipients: [{ id: base.instructor.id }],
+        actor: { id: admin.id, name: "Alex Rivera" },
+      },
+    ]);
   });
 });

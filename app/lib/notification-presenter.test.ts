@@ -89,3 +89,59 @@ describe("presenting a Notification of an unknown kind", () => {
     ).toBeNull();
   });
 });
+
+function discussionQuestion(
+  overrides: Partial<FeedNotification> = {}
+): FeedNotification {
+  return {
+    id: "msg_2",
+    kind: "discussion-question",
+    data: {
+      commentId: 7,
+      lessonId: 9,
+      lessonTitle: "Getting started",
+      courseSlug: "intro-to-typescript",
+      courseTitle: "Intro to TypeScript",
+      snippet: "How do I start?",
+      url: "/courses/intro-to-typescript/lessons/9#comment-7",
+    },
+    actor: { name: "Ava Chen", avatarUrl: null },
+    sentAt: "2026-10-06T12:00:00.000Z",
+    readAt: null,
+    seenAt: null,
+    ...overrides,
+  };
+}
+
+describe("presenting a Discussion Question Notification", () => {
+  it("says who asked, on which lesson, with the question as the snippet", () => {
+    expect(presentNotification(discussionQuestion())).toMatchObject({
+      title: "Ava Chen asked a Discussion Question",
+      context: "Getting started",
+      snippet: "How do I start?",
+    });
+  });
+
+  it("carries the Discussion icon and the asker's avatar", () => {
+    const row = presentNotification(discussionQuestion());
+
+    expect(row?.icon).toBe("discussion");
+    expect(row?.avatar).toEqual({
+      type: "actor",
+      name: "Ava Chen",
+      avatarUrl: null,
+    });
+  });
+
+  it("links to the Discussion Question on the lesson", () => {
+    expect(presentNotification(discussionQuestion())?.href).toBe(
+      "/courses/intro-to-typescript/lessons/9#comment-7"
+    );
+  });
+
+  it("shows nothing for a Notification missing what its row needs", () => {
+    expect(
+      presentNotification(discussionQuestion({ data: { commentId: 7 } }))
+    ).toBeNull();
+  });
+});
