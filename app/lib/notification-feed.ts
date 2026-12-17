@@ -5,9 +5,6 @@ import type { NotificationData } from "~/lib/notification-catalogue";
 // words. The components call only this; the Knock adapter
 // (notification-feed-knock.ts) is the only browser code that talks to Knock.
 // `emptyNotificationFeed()` stands in when Knock isn't configured.
-//
-// Later tickets add to this interface: loading more by cursor, marking one
-// read, marking all seen and marking all read.
 
 /** Who caused a Notification. Absent for Notifications from Cadence itself. */
 export type NotificationActor = {
@@ -32,7 +29,12 @@ export type NotificationFeedState = {
   notifications: FeedNotification[];
   unseenCount: number;
   unreadCount: number;
+  /** The first page is loading. */
   loading: boolean;
+  /** An older page is loading. */
+  loadingMore: boolean;
+  /** Older Notifications exist that haven't loaded yet. */
+  hasMore: boolean;
 };
 
 export interface NotificationFeed {
@@ -41,6 +43,14 @@ export interface NotificationFeed {
   subscribe(listener: () => void): () => void;
   /** Loads the first page and starts listening for live updates. */
   start(): Promise<void>;
+  /** Loads the next older page, if there is one and none is loading. */
+  loadMore(): Promise<void>;
+  /** Marks these Notifications read. Already-read ones are skipped. */
+  markRead(ids: string[]): Promise<void>;
+  /** Marks every Notification in the feed seen, loaded or not. */
+  markAllSeen(): Promise<void>;
+  /** Marks every Notification in the feed read, loaded or not. */
+  markAllRead(): Promise<void>;
   /** Stops listening and lets go of the connection. */
   dispose(): void;
 }
@@ -62,7 +72,32 @@ export const EMPTY_FEED_STATE: NotificationFeedState = {
   unseenCount: 0,
   unreadCount: 0,
   loading: false,
+  loadingMore: false,
+  hasMore: false,
 };
+
+/**
+ * The ids a "mark read" call should send: those asked for that are loaded and
+ * still unread, each once. Knock rejects a call with no ids (422), so callers
+ * send nothing when this is empty.
+ */
+export function unreadIdsAmong(
+  notifications: FeedNotification[],
+  ids: string[]
+): string[] {
+  const unread = new Set(
+    notifications.filter((n) => n.readAt === null).map((n) => n.id)
+  );
+  return [...new Set(ids)].filter((id) => unread.has(id));
+}
+
+/**
+ * Whether to ask for the next older page now. Never while a page is already
+ * loading, so scrolling can't stack requests into Knock's rate limit.
+ */
+export function canLoadMore(state: NotificationFeedState): boolean {
+  return state.hasMore && !state.loading && !state.loadingMore;
+}
 
 /** The feed when Knock isn't configured: always empty. */
 export function emptyNotificationFeed(): NotificationFeed {
@@ -70,6 +105,10 @@ export function emptyNotificationFeed(): NotificationFeed {
     getState: () => EMPTY_FEED_STATE,
     subscribe: () => () => {},
     start: async () => {},
+    loadMore: async () => {},
+    markRead: async () => {},
+    markAllSeen: async () => {},
+    markAllRead: async () => {},
     dispose: () => {},
   };
 }
