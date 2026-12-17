@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "~/db/schema";
 import {
-  coupons,
+  seats,
   purchases,
   teamMembers,
   teams,
@@ -63,7 +63,7 @@ function createSeats(
 ) {
   return Array.from({ length: quantity }, () =>
     db
-      .insert(coupons)
+      .insert(seats)
       .values({
         teamId,
         courseId,
