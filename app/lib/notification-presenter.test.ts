@@ -82,6 +82,142 @@ describe("presenting a Discussion Reply Notification", () => {
   });
 });
 
+function refundNotification(
+  kind: string,
+  data: FeedNotification["data"],
+  actor: FeedNotification["actor"] = { name: "Pat Admin", avatarUrl: null }
+): FeedNotification {
+  return {
+    id: "msg_2",
+    kind,
+    data,
+    actor,
+    sentAt: "2026-10-06T12:00:00.000Z",
+    readAt: null,
+    seenAt: null,
+  };
+}
+
+describe("presenting a Refund Request confirmation", () => {
+  const confirmation = refundNotification(
+    "refund-request-confirmed",
+    {
+      refundRequestId: 5,
+      courseTitle: "Intro to TypeScript",
+      amount: "$149.00",
+      url: null,
+    },
+    null
+  );
+
+  it("says the request for this course and amount is under review", () => {
+    expect(presentNotification(confirmation)).toMatchObject({
+      title: "Your Refund Request is under review",
+      snippet: "We have your Refund Request for $149.00.",
+      context: "Intro to TypeScript",
+    });
+  });
+
+  it("comes from Cadence, carries the Refund icon and goes nowhere", () => {
+    expect(presentNotification(confirmation)).toMatchObject({
+      icon: "refund",
+      avatar: { type: "cadence" },
+      href: null,
+    });
+  });
+});
+
+describe("presenting a decided Refund Request", () => {
+  it("says an approved request was approved, with the note, and links to it", () => {
+    const row = presentNotification(
+      refundNotification("refund-request-approved", {
+        refundRequestId: 5,
+        courseTitle: "Intro to TypeScript",
+        purchase: "Team Licence",
+        amount: "$790.00",
+        decisionNote: "Sorry it wasn't for you.",
+        url: "/team",
+      })
+    );
+
+    expect(row).toMatchObject({
+      title: "Your Refund Request was approved",
+      snippet: "Sorry it wasn't for you.",
+      context: "Intro to TypeScript · Team Licence",
+      icon: "refund",
+      avatar: { type: "actor", name: "Pat Admin" },
+      href: "/team",
+    });
+  });
+
+  it("says the refund is on its way when an approval has no note", () => {
+    const row = presentNotification(
+      refundNotification("refund-request-approved", {
+        refundRequestId: 5,
+        courseTitle: "Intro to TypeScript",
+        purchase: "Individual Purchase",
+        amount: "$149.00",
+        decisionNote: null,
+        url: "/settings",
+      })
+    );
+
+    expect(row?.snippet).toBe("$149.00 is on its way back to you.");
+  });
+
+  it("says a declined request was declined, with the note, and that they can ask again", () => {
+    const row = presentNotification(
+      refundNotification("refund-request-declined", {
+        refundRequestId: 5,
+        courseTitle: "Intro to TypeScript",
+        purchase: "Individual Purchase",
+        amount: "$149.00",
+        decisionNote: "Past half way.",
+        url: "/settings",
+      })
+    );
+
+    expect(row).toMatchObject({
+      title: "Your Refund Request was declined",
+      snippet: "Past half way. You can raise a new Refund Request.",
+      context: "Intro to TypeScript · Individual Purchase",
+      icon: "refund",
+      href: "/settings",
+    });
+  });
+});
+
+describe("presenting an Open Refund Request", () => {
+  it("says who asked, for which course, how much and why, and links to the review page", () => {
+    const row = presentNotification(
+      refundNotification(
+        "open-refund-request",
+        {
+          refundRequestId: 5,
+          courseTitle: "Intro to TypeScript",
+          amount: "$149.00",
+          reason: "It was not what I expected.",
+          url: "/admin/refunds",
+        },
+        { name: "Test User", avatarUrl: "https://avatars.example/t.png" }
+      )
+    );
+
+    expect(row).toMatchObject({
+      title: "Test User asked for a $149.00 refund",
+      snippet: "It was not what I expected.",
+      context: "Intro to TypeScript",
+      icon: "refund",
+      avatar: {
+        type: "actor",
+        name: "Test User",
+        avatarUrl: "https://avatars.example/t.png",
+      },
+      href: "/admin/refunds",
+    });
+  });
+});
+
 describe("presenting a Notification of an unknown kind", () => {
   it("shows nothing rather than a broken row", () => {
     expect(
